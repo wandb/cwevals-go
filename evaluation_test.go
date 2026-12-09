@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/wandb/cwevals-go"
 	"github.com/wandb/cwevals-go/internal/testutil"
@@ -28,9 +29,12 @@ func TestEvaluationNewWithOptionalParams(t *testing.T) {
 		option.WithAPIKey("My API Key"),
 	)
 	_, err := client.Evaluations.New(context.TODO(), cwevals.EvaluationNewParams{
-		Namespace:         cwevals.F("wandb"),
-		ScopeID:           cwevals.F("scope_id"),
-		Name:              cwevals.F("x"),
+		Namespace: cwevals.F("wandb"),
+		ScopeID:   cwevals.F("scope_id"),
+		Name:      cwevals.F("x"),
+		Attributes: cwevals.F(map[string]interface{}{
+			"foo": "bar",
+		}),
 		PrimaryTargetKind: cwevals.F(cwevals.EvaluationNewParamsPrimaryTargetKindCase),
 		Source: cwevals.F[cwevals.EvaluationNewParamsSourceUnion](
 			cwevals.EvaluationNewParamsSourceFixedEvaluationSource{
@@ -38,9 +42,6 @@ func TestEvaluationNewWithOptionalParams(t *testing.T) {
 				Kind:             cwevals.F(cwevals.EvaluationNewParamsSourceFixedEvaluationSourceKindFixed),
 			},
 		),
-		Attributes: cwevals.F(map[string]interface{}{
-			"foo": "bar",
-		}),
 	})
 	if err != nil {
 		var apierr *cwevals.Error
@@ -101,11 +102,14 @@ func TestEvaluationListWithOptionalParams(t *testing.T) {
 		option.WithAPIKey("My API Key"),
 	)
 	_, err := client.Evaluations.List(context.TODO(), cwevals.EvaluationListParams{
-		Namespace: cwevals.F("wandb"),
-		ScopeID:   cwevals.F("scope_id"),
-		Cursor:    cwevals.F("cursor"),
-		Limit:     cwevals.F(int64(1)),
-		Name:      cwevals.F("x"),
+		Namespace:    cwevals.F("wandb"),
+		ScopeID:      cwevals.F("scope_id"),
+		CreatedAfter: cwevals.F(time.Now()),
+		Cursor:       cwevals.F("cursor"),
+		DatasetID:    cwevals.F("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"),
+		Limit:        cwevals.F(int64(1)),
+		Name:         cwevals.F("x"),
+		OwnOnly:      cwevals.F(true),
 	})
 	if err != nil {
 		var apierr *cwevals.Error

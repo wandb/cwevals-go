@@ -34,9 +34,34 @@ func TestDatasetTrajectoryNew(t *testing.T) {
 			Namespace: cwevals.F("wandb"),
 			ScopeID:   cwevals.F("scope_id"),
 			Trajectories: cwevals.F([]cwevals.DatasetTrajectoryNewParamsTrajectory{{
-				Name:               cwevals.F("x"),
-				RootCaseID:         cwevals.F("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"),
+				Name:       cwevals.F("x"),
+				RootCaseID: cwevals.F("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"),
+				Attributes: cwevals.F(map[string]interface{}{
+					"foo": "bar",
+				}),
 				ParentTrajectoryID: cwevals.F("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"),
+				RolloutContext: cwevals.F(cwevals.DatasetTrajectoryNewParamsTrajectoriesRolloutContext{
+					ClientRecordKey: cwevals.F("x"),
+					Role: cwevals.F(
+						cwevals.DatasetTrajectoryNewParamsTrajectoriesRolloutContextRoleEvaluatedRollout,
+					),
+					EvaluatedTrajectoryID: cwevals.F("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"),
+					ModelsRunRef: cwevals.F(cwevals.DatasetTrajectoryNewParamsTrajectoriesRolloutContextModelsRunRef{
+						Entity:       cwevals.F("x"),
+						Project:      cwevals.F("x"),
+						RunID:        cwevals.F("x"),
+						TrainingStep: cwevals.F(int64(0)),
+					}),
+					TraceRef: cwevals.F(cwevals.DatasetTrajectoryNewParamsTrajectoriesRolloutContextTraceRef{
+						CallID: cwevals.F("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"),
+						Entity: cwevals.F("x"),
+						Kind: cwevals.F(
+							cwevals.DatasetTrajectoryNewParamsTrajectoriesRolloutContextTraceRefKindWeaveCall,
+						),
+						Project: cwevals.F("x"),
+					}),
+				}),
+				Variant: cwevals.F("x"),
 			}}),
 		},
 	)

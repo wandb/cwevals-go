@@ -31,12 +31,13 @@ func TestEvaluationTrajectoryRowListWithOptionalParams(t *testing.T) {
 		context.TODO(),
 		"182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
 		cwevals.EvaluationTrajectoryRowListParams{
-			Namespace: cwevals.F("wandb"),
-			ScopeID:   cwevals.F("scope_id"),
-			Cursor:    cwevals.F("cursor"),
-			Filter:    cwevals.F("filter"),
-			Limit:     cwevals.F(int64(1)),
-			OrderBy:   cwevals.F("order_by"),
+			Namespace:              cwevals.F("wandb"),
+			ScopeID:                cwevals.F("scope_id"),
+			Cursor:                 cwevals.F("cursor"),
+			Filter:                 cwevals.F("filter"),
+			IncludeScoreAttributes: cwevals.F(true),
+			Limit:                  cwevals.F(int64(1)),
+			OrderBy:                cwevals.F("order_by"),
 		},
 	)
 	if err != nil {
@@ -48,7 +49,7 @@ func TestEvaluationTrajectoryRowListWithOptionalParams(t *testing.T) {
 	}
 }
 
-func TestEvaluationTrajectoryRowGet(t *testing.T) {
+func TestEvaluationTrajectoryRowGetWithOptionalParams(t *testing.T) {
 	baseURL := "http://localhost:4010"
 	if envURL, ok := os.LookupEnv("TEST_API_BASE_URL"); ok {
 		baseURL = envURL
@@ -67,8 +68,9 @@ func TestEvaluationTrajectoryRowGet(t *testing.T) {
 		"182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
 		"182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
 		cwevals.EvaluationTrajectoryRowGetParams{
-			Namespace: cwevals.F("wandb"),
-			ScopeID:   cwevals.F("scope_id"),
+			Namespace:              cwevals.F("wandb"),
+			ScopeID:                cwevals.F("scope_id"),
+			IncludeScoreAttributes: cwevals.F(true),
 		},
 	)
 	if err != nil {
@@ -98,12 +100,13 @@ func TestEvaluationTrajectoryRowSearchWithOptionalParams(t *testing.T) {
 		context.TODO(),
 		"182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
 		cwevals.EvaluationTrajectoryRowSearchParams{
-			Namespace: cwevals.F("wandb"),
-			ScopeID:   cwevals.F("scope_id"),
-			Cursor:    cwevals.F("cursor"),
-			Filter:    cwevals.F("filter"),
-			Limit:     cwevals.F(int64(1)),
-			OrderBy:   cwevals.F("order_by"),
+			Namespace:              cwevals.F("wandb"),
+			ScopeID:                cwevals.F("scope_id"),
+			Cursor:                 cwevals.F("cursor"),
+			Filter:                 cwevals.F("filter"),
+			IncludeScoreAttributes: cwevals.F(true),
+			Limit:                  cwevals.F(int64(1)),
+			OrderBy:                cwevals.F("order_by"),
 		},
 	)
 	if err != nil {
