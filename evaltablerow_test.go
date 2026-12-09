@@ -31,13 +31,14 @@ func TestEvalTableRowListWithOptionalParams(t *testing.T) {
 		context.TODO(),
 		"182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
 		cwevals.EvalTableRowListParams{
-			Namespace: cwevals.F("wandb"),
-			ScopeID:   cwevals.F("scope_id"),
-			Columns:   cwevals.F("columns"),
-			Cursor:    cwevals.F("cursor"),
-			Filter:    cwevals.F("filter"),
-			Limit:     cwevals.F(int64(1)),
-			OrderBy:   cwevals.F("order_by"),
+			Namespace:              cwevals.F("wandb"),
+			ScopeID:                cwevals.F("scope_id"),
+			Columns:                cwevals.F("columns"),
+			Cursor:                 cwevals.F("cursor"),
+			Filter:                 cwevals.F("filter"),
+			IncludeScoreAttributes: cwevals.F(true),
+			Limit:                  cwevals.F(int64(1)),
+			OrderBy:                cwevals.F("order_by"),
 		},
 	)
 	if err != nil {
@@ -188,11 +189,18 @@ func TestEvalTableRowSearchWithOptionalParams(t *testing.T) {
 		cwevals.EvalTableRowSearchParams{
 			Namespace: cwevals.F("wandb"),
 			ScopeID:   cwevals.F("scope_id"),
-			Columns:   cwevals.F("columns"),
-			Cursor:    cwevals.F("cursor"),
-			Filter:    cwevals.F("filter"),
-			Limit:     cwevals.F(int64(1)),
-			OrderBy:   cwevals.F("order_by"),
+			Columns: cwevals.F[cwevals.EvalTableRowSearchParamsColumnsUnion](
+				cwevals.EvalTableRowSearchParamsColumnsRowColumnSelectionObject{
+					Input:  cwevals.F([]string{"string"}),
+					Output: cwevals.F([]string{"string"}),
+					Score:  cwevals.F([]string{"string"}),
+				},
+			),
+			Cursor:                 cwevals.F("cursor"),
+			Filter:                 cwevals.F("filter"),
+			IncludeScoreAttributes: cwevals.F(true),
+			Limit:                  cwevals.F(int64(1)),
+			OrderBy:                cwevals.F("order_by"),
 		},
 	)
 	if err != nil {

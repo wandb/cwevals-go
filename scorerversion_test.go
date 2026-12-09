@@ -40,6 +40,33 @@ func TestScorerVersionNewWithOptionalParams(t *testing.T) {
 			ValueType:      cwevals.F(cwevals.ScorerVersionNewParamsValueTypeNull),
 			Description:    cwevals.F("description"),
 			HigherIsBetter: cwevals.F(true),
+			Implementation: cwevals.F(cwevals.ScorerVersionNewParamsImplementation{
+				Kind: cwevals.F(cwevals.ScorerVersionNewParamsImplementationKindLlmJudge),
+				Attributes: cwevals.F(map[string]interface{}{
+					"foo": "bar",
+				}),
+				Code: cwevals.F(cwevals.ScorerVersionNewParamsImplementationCode{
+					Uri: cwevals.F("x"),
+					Ref: cwevals.F("x"),
+				}),
+				DisplayName: cwevals.F("x"),
+				Endpoint: cwevals.F(cwevals.ScorerVersionNewParamsImplementationEndpoint{
+					Uri: cwevals.F("x"),
+				}),
+				Model: cwevals.F(cwevals.ScorerVersionNewParamsImplementationModel{
+					Name:     cwevals.F("x"),
+					Provider: cwevals.F("x"),
+				}),
+				Parameters: cwevals.F(map[string]interface{}{
+					"foo": "bar",
+				}),
+				Prompt: cwevals.F(cwevals.ScorerVersionNewParamsImplementationPrompt{
+					Digest: cwevals.F("ecc2efdd09bd231a9ad9bd2aada37aa7ccc3d38a03cc25beb6c28aa0aaa316be"),
+					Text:   cwevals.F("text"),
+					Uri:    cwevals.F("x"),
+				}),
+				Revision: cwevals.F("x"),
+			}),
 		},
 	)
 	if err != nil {

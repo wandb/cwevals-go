@@ -37,6 +37,33 @@ func TestScorerNewWithOptionalParams(t *testing.T) {
 		ValueType:      cwevals.F(cwevals.ScorerNewParamsValueTypeNull),
 		Description:    cwevals.F("description"),
 		HigherIsBetter: cwevals.F(true),
+		Implementation: cwevals.F(cwevals.ScorerNewParamsImplementation{
+			Kind: cwevals.F(cwevals.ScorerNewParamsImplementationKindLlmJudge),
+			Attributes: cwevals.F(map[string]interface{}{
+				"foo": "bar",
+			}),
+			Code: cwevals.F(cwevals.ScorerNewParamsImplementationCode{
+				Uri: cwevals.F("x"),
+				Ref: cwevals.F("x"),
+			}),
+			DisplayName: cwevals.F("x"),
+			Endpoint: cwevals.F(cwevals.ScorerNewParamsImplementationEndpoint{
+				Uri: cwevals.F("x"),
+			}),
+			Model: cwevals.F(cwevals.ScorerNewParamsImplementationModel{
+				Name:     cwevals.F("x"),
+				Provider: cwevals.F("x"),
+			}),
+			Parameters: cwevals.F(map[string]interface{}{
+				"foo": "bar",
+			}),
+			Prompt: cwevals.F(cwevals.ScorerNewParamsImplementationPrompt{
+				Digest: cwevals.F("ecc2efdd09bd231a9ad9bd2aada37aa7ccc3d38a03cc25beb6c28aa0aaa316be"),
+				Text:   cwevals.F("text"),
+				Uri:    cwevals.F("x"),
+			}),
+			Revision: cwevals.F("x"),
+		}),
 	})
 	if err != nil {
 		var apierr *cwevals.Error
