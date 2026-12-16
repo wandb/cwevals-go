@@ -39,9 +39,9 @@ func NewEvaluationVersionTrajectoryChildService(
 }
 
 // Returns direct child trajectories nested under a trajectory from the evaluation
-// version's frozen dataset version, ordered by creation commit and trajectory ID.
-// The evaluation version's `primary_target_kind` must be `trajectory`, and the
-// parent trajectory must belong to the evaluation version's dataset version.
+// version's frozen dataset version, in the order they were created. The evaluation
+// version's `primary_target_kind` must be `trajectory`, and the parent trajectory
+// must belong to the evaluation version's dataset version.
 //
 // Supply `root_case_id` to restrict results to direct child trajectories started
 // from one turn case.
@@ -308,12 +308,9 @@ type EvaluationVersionTrajectoryChildListParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`

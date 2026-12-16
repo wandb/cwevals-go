@@ -77,7 +77,9 @@ func (r *EvaluationMetricService) List(
 
 // Reads reported metrics for the requested evaluations at the same scope
 // publication cutoff. This operation does not change the evaluations. It returns
-// 404 if any requested evaluation is missing, deleted, or outside the scope.
+// 404 if any requested evaluation is missing, deleted, or outside the scope, and
+// the error details list each such evaluation at its position in `evaluation_ids`,
+// such as `body.evaluation_ids[3]`.
 //
 // Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
 // with 413 Request Entity Too Large.
@@ -373,12 +375,9 @@ type EvaluationMetricListParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -389,12 +388,9 @@ type EvaluationMetricBatchListParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -411,12 +407,9 @@ type EvaluationMetricReportParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string]                               `path:"scope_id" api:"required"`

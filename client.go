@@ -20,6 +20,7 @@ type Client struct {
 	Options         []option.RequestOption
 	Service         *ServiceService
 	Verification    *VerificationService
+	Projects        *ProjectService
 	Datasets        *DatasetService
 	Cases           *CaseService
 	Tags            *TagService
@@ -27,6 +28,7 @@ type Client struct {
 	Scorers         *ScorerService
 	Scores          *ScoreService
 	EvaluationViews *EvaluationViewService
+	ScoringPasses   *ScoringPassService
 	Evaluations     *EvaluationService
 	EvalTables      *EvalTableService
 }
@@ -66,12 +68,13 @@ func DefaultClientOptions() []option.RequestOption {
 // in as arguments are applied after these default arguments, and all option will
 // be passed down to the services and requests that this client makes.
 func NewClient(opts ...option.RequestOption) (r *Client) {
-	opts = append(DefaultClientOptions(), opts...)
+	opts = append(DefaultClientOptions(), option.InitializeProjectOptions(opts)...)
 
 	r = &Client{Options: opts}
 
 	r.Service = NewServiceService(opts...)
 	r.Verification = NewVerificationService(opts...)
+	r.Projects = NewProjectService(opts...)
 	r.Datasets = NewDatasetService(opts...)
 	r.Cases = NewCaseService(opts...)
 	r.Tags = NewTagService(opts...)
@@ -79,6 +82,7 @@ func NewClient(opts ...option.RequestOption) (r *Client) {
 	r.Scorers = NewScorerService(opts...)
 	r.Scores = NewScoreService(opts...)
 	r.EvaluationViews = NewEvaluationViewService(opts...)
+	r.ScoringPasses = NewScoringPassService(opts...)
 	r.Evaluations = NewEvaluationService(opts...)
 	r.EvalTables = NewEvalTableService(opts...)
 

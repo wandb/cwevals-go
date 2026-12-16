@@ -155,6 +155,11 @@ func TestEvalTableRowAdd(t *testing.T) {
 							},
 						}),
 					),
+					ProductionTrace: cwevals.F(cwevals.EvalTableRowAddParamsRowsProductionTrace{
+						Entity:  cwevals.F("x"),
+						Project: cwevals.F("x"),
+						TraceID: cwevals.F("x"),
+					}),
 					Variant: cwevals.F("x"),
 				},
 			}),

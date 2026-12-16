@@ -103,6 +103,11 @@ func (r *EvalTableRowService) List(
 // occur after the cases have been stored. Retry with the same `Idempotency-Key`
 // and the same rows to finish the append without duplicating those cases.
 //
+// A request that sets `production_trace` returns 501 `not_implemented` with
+// `Cache-Control: no-store` before reserving a write if the production-trace
+// column is not installed. A completed request with the same `Idempotency-Key`
+// still returns its receipt.
+//
 // Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
 // with 413 Request Entity Too Large.
 func (r *EvalTableRowService) Add(
@@ -399,12 +404,9 @@ type EvalTableRowListParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -461,12 +463,9 @@ type EvalTableRowAddParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string]                     `path:"scope_id" api:"required"`
@@ -521,6 +520,10 @@ type EvalTableRowAddParamsRow struct {
 	//
 	// Omit to store null.
 	Output param.Field[CaseValueUnionParam] `json:"output"`
+	// Optional reference to the production trace that produced this row. Stored
+	// write-only on the case and resolved through the case production-trace endpoint
+	// when the caller can read the target trace.
+	ProductionTrace param.Field[EvalTableRowAddParamsRowsProductionTrace] `json:"production_trace"`
 	// Model, agent, prompt, or checkpoint this case evaluates. Leading and trailing
 	// whitespace are not allowed. Omit or send null when no variant applies.
 	Variant param.Field[string] `json:"variant"`
@@ -530,17 +533,33 @@ func (r EvalTableRowAddParamsRow) MarshalJSON() (data []byte, err error) {
 	return apijson.MarshalRoot(r)
 }
 
+// Optional reference to the production trace that produced this row. Stored
+// write-only on the case and resolved through the case production-trace endpoint
+// when the caller can read the target trace.
+type EvalTableRowAddParamsRowsProductionTrace struct {
+	// Entity that owns the production trace. No leading or trailing whitespace,
+	// control characters, the names . and .., or any of / \ ? # : @ %.
+	Entity param.Field[string] `json:"entity" api:"required"`
+	// Project that owns the production trace. No leading or trailing whitespace,
+	// control characters, the names . and .., or any of / \ ? # : @ %.
+	Project param.Field[string] `json:"project" api:"required"`
+	// Production trace identifier within the target project. Leading and trailing
+	// whitespace and control characters are not allowed.
+	TraceID param.Field[string] `json:"trace_id" api:"required"`
+}
+
+func (r EvalTableRowAddParamsRowsProductionTrace) MarshalJSON() (data []byte, err error) {
+	return apijson.MarshalRoot(r)
+}
+
 type EvalTableRowSearchParams struct {
 	// Namespace that assigned the scope reference.
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`

@@ -44,7 +44,9 @@ func TestEvaluationViewNewWithOptionalParams(t *testing.T) {
 				}}),
 				CreatedAfter:  cwevals.F(time.Now()),
 				CreatedBefore: cwevals.F(time.Now()),
+				CreatedWithin: cwevals.F("P366D"),
 				DatasetIDs:    cwevals.F([]string{"182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"}),
+				Filter:        cwevals.F("filter"),
 				MetricFilters: cwevals.F([]cwevals.EvaluationViewNewParamsDefinitionFiltersMetricFilter{{
 					Metric: cwevals.F("x"),
 					Max:    cwevals.F(0.000000),
@@ -70,7 +72,6 @@ func TestEvaluationViewNewWithOptionalParams(t *testing.T) {
 						MissingScores: cwevals.F(
 							cwevals.EvaluationViewNewParamsDefinitionMetricsSettingsMissingScoresSkip,
 						),
-						PassAtK: cwevals.F(int64(1)),
 					},
 				}),
 			}),
@@ -129,7 +130,9 @@ func TestEvaluationViewUpdateWithOptionalParams(t *testing.T) {
 					}}),
 					CreatedAfter:  cwevals.F(time.Now()),
 					CreatedBefore: cwevals.F(time.Now()),
+					CreatedWithin: cwevals.F("P366D"),
 					DatasetIDs:    cwevals.F([]string{"182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"}),
+					Filter:        cwevals.F("filter"),
 					MetricFilters: cwevals.F([]cwevals.EvaluationViewUpdateParamsDefinitionFiltersMetricFilter{{
 						Metric: cwevals.F("x"),
 						Max:    cwevals.F(0.000000),
@@ -157,7 +160,6 @@ func TestEvaluationViewUpdateWithOptionalParams(t *testing.T) {
 							MissingScores: cwevals.F(
 								cwevals.EvaluationViewUpdateParamsDefinitionMetricsSettingsMissingScoresSkip,
 							),
-							PassAtK: cwevals.F(int64(1)),
 						},
 					}),
 				}),
