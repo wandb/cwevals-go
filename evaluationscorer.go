@@ -34,6 +34,44 @@ func NewEvaluationScorerService(opts ...option.RequestOption) (r *EvaluationScor
 	return
 }
 
+// Returns the scorer versions selected on the evaluation's latest data. Use these
+// version IDs when creating a saved aggregation query. This response does not
+// include the selections frozen in earlier evaluation versions.
+func (r *EvaluationScorerService) List(
+	ctx context.Context,
+	evaluationID string,
+	query EvaluationScorerListParams,
+	opts ...option.RequestOption,
+) (res *EvaluationScorerListResponse, err error) {
+	opts = slices.Concat(r.Options, opts)
+	precfg, err := requestconfig.PreRequestOptions(opts...)
+	if err != nil {
+		return nil, err
+	}
+	requestconfig.UseDefaultParam(&query.Namespace, precfg.Namespace)
+	requestconfig.UseDefaultParam(&query.ScopeID, precfg.ScopeID)
+	if query.Namespace.Value == "" {
+		err = errors.New("missing required namespace parameter")
+		return nil, err
+	}
+	if query.ScopeID.Value == "" {
+		err = errors.New("missing required scope_id parameter")
+		return nil, err
+	}
+	if evaluationID == "" {
+		err = errors.New("missing required evaluation_id parameter")
+		return nil, err
+	}
+	path := fmt.Sprintf(
+		"v1/namespaces/%s/scopes/%s/evaluations/%s/scorers",
+		query.Namespace,
+		query.ScopeID,
+		evaluationID,
+	)
+	err = requestconfig.ExecuteNewRequest(ctx, http.MethodGet, path, nil, &res, opts...)
+	return res, err
+}
+
 // Atomically adds scorers to the evaluation's pending head or selects another
 // version of an already registered scorer. Published evaluation versions keep
 // their selections. The evaluation's latest data reads the selected versions'
@@ -129,6 +167,104 @@ func (r *EvaluationScorerService) Register(
 	return res, err
 }
 
+type EvaluationScorerListResponse struct {
+	// The scorer versions the next evaluation version selects, in order.
+	Scorers []EvaluationScorerListResponseScorer `json:"scorers" api:"required"`
+	JSON    evaluationScorerListResponseJSON     `json:"-"`
+}
+
+// evaluationScorerListResponseJSON contains the JSON metadata for the struct
+// [EvaluationScorerListResponse]
+type evaluationScorerListResponseJSON struct {
+	Scorers     apijson.Field
+	raw         string
+	ExtraFields map[string]apijson.Field
+}
+
+func (r *EvaluationScorerListResponse) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationScorerListResponseJSON) RawJSON() string {
+	return r.raw
+}
+
+type EvaluationScorerListResponseScorer struct {
+	// Kinds of target this scorer version can score.
+	AllowedTargetKinds []EvaluationScorerListResponseScorersAllowedTargetKind `json:"allowed_target_kinds" api:"required"`
+	// Whether higher scores are better, from the selected scorer version. Null when
+	// that version does not set it, so its scores have no direction.
+	HigherIsBetter bool                                         `json:"higher_is_better" api:"required,nullable"`
+	Name           string                                       `json:"name"             api:"required"`
+	ScorerID       string                                       `json:"scorer_id"        api:"required"          format:"uuid"`
+	ValueType      EvaluationScorerListResponseScorersValueType `json:"value_type"       api:"required"`
+	VersionID      string                                       `json:"version_id"       api:"required"          format:"uuid"`
+	JSON           evaluationScorerListResponseScorerJSON       `json:"-"`
+}
+
+// evaluationScorerListResponseScorerJSON contains the JSON metadata for the struct
+// [EvaluationScorerListResponseScorer]
+type evaluationScorerListResponseScorerJSON struct {
+	AllowedTargetKinds apijson.Field
+	HigherIsBetter     apijson.Field
+	Name               apijson.Field
+	ScorerID           apijson.Field
+	ValueType          apijson.Field
+	VersionID          apijson.Field
+	raw                string
+	ExtraFields        map[string]apijson.Field
+}
+
+func (r *EvaluationScorerListResponseScorer) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationScorerListResponseScorerJSON) RawJSON() string {
+	return r.raw
+}
+
+type EvaluationScorerListResponseScorersAllowedTargetKind string
+
+const (
+	EvaluationScorerListResponseScorersAllowedTargetKindCase       EvaluationScorerListResponseScorersAllowedTargetKind = "case"
+	EvaluationScorerListResponseScorersAllowedTargetKindComparison EvaluationScorerListResponseScorersAllowedTargetKind = "comparison"
+	EvaluationScorerListResponseScorersAllowedTargetKindTrajectory EvaluationScorerListResponseScorersAllowedTargetKind = "trajectory"
+)
+
+func (r EvaluationScorerListResponseScorersAllowedTargetKind) IsKnown() bool {
+	switch r {
+	case EvaluationScorerListResponseScorersAllowedTargetKindCase,
+		EvaluationScorerListResponseScorersAllowedTargetKindComparison,
+		EvaluationScorerListResponseScorersAllowedTargetKindTrajectory:
+		return true
+	}
+	return false
+}
+
+type EvaluationScorerListResponseScorersValueType string
+
+const (
+	EvaluationScorerListResponseScorersValueTypeNull    EvaluationScorerListResponseScorersValueType = "null"
+	EvaluationScorerListResponseScorersValueTypeBoolean EvaluationScorerListResponseScorersValueType = "boolean"
+	EvaluationScorerListResponseScorersValueTypeInteger EvaluationScorerListResponseScorersValueType = "integer"
+	EvaluationScorerListResponseScorersValueTypeNumber  EvaluationScorerListResponseScorersValueType = "number"
+	EvaluationScorerListResponseScorersValueTypeString  EvaluationScorerListResponseScorersValueType = "string"
+	EvaluationScorerListResponseScorersValueTypeJson    EvaluationScorerListResponseScorersValueType = "json"
+)
+
+func (r EvaluationScorerListResponseScorersValueType) IsKnown() bool {
+	switch r {
+	case EvaluationScorerListResponseScorersValueTypeNull,
+		EvaluationScorerListResponseScorersValueTypeBoolean,
+		EvaluationScorerListResponseScorersValueTypeInteger,
+		EvaluationScorerListResponseScorersValueTypeNumber,
+		EvaluationScorerListResponseScorersValueTypeString,
+		EvaluationScorerListResponseScorersValueTypeJson:
+		return true
+	}
+	return false
+}
+
 type EvaluationScorerAddResponse struct {
 	// The scorer versions the next evaluation version selects, in order.
 	Scorers []EvaluationScorerAddResponseScorer `json:"scorers" api:"required"`
@@ -152,6 +288,8 @@ func (r evaluationScorerAddResponseJSON) RawJSON() string {
 }
 
 type EvaluationScorerAddResponseScorer struct {
+	// Kinds of target this scorer version can score.
+	AllowedTargetKinds []EvaluationScorerAddResponseScorersAllowedTargetKind `json:"allowed_target_kinds" api:"required"`
 	// Whether higher scores are better, from the selected scorer version. Null when
 	// that version does not set it, so its scores have no direction.
 	HigherIsBetter bool                                        `json:"higher_is_better" api:"required,nullable"`
@@ -165,13 +303,14 @@ type EvaluationScorerAddResponseScorer struct {
 // evaluationScorerAddResponseScorerJSON contains the JSON metadata for the struct
 // [EvaluationScorerAddResponseScorer]
 type evaluationScorerAddResponseScorerJSON struct {
-	HigherIsBetter apijson.Field
-	Name           apijson.Field
-	ScorerID       apijson.Field
-	ValueType      apijson.Field
-	VersionID      apijson.Field
-	raw            string
-	ExtraFields    map[string]apijson.Field
+	AllowedTargetKinds apijson.Field
+	HigherIsBetter     apijson.Field
+	Name               apijson.Field
+	ScorerID           apijson.Field
+	ValueType          apijson.Field
+	VersionID          apijson.Field
+	raw                string
+	ExtraFields        map[string]apijson.Field
 }
 
 func (r *EvaluationScorerAddResponseScorer) UnmarshalJSON(data []byte) (err error) {
@@ -180,6 +319,24 @@ func (r *EvaluationScorerAddResponseScorer) UnmarshalJSON(data []byte) (err erro
 
 func (r evaluationScorerAddResponseScorerJSON) RawJSON() string {
 	return r.raw
+}
+
+type EvaluationScorerAddResponseScorersAllowedTargetKind string
+
+const (
+	EvaluationScorerAddResponseScorersAllowedTargetKindCase       EvaluationScorerAddResponseScorersAllowedTargetKind = "case"
+	EvaluationScorerAddResponseScorersAllowedTargetKindComparison EvaluationScorerAddResponseScorersAllowedTargetKind = "comparison"
+	EvaluationScorerAddResponseScorersAllowedTargetKindTrajectory EvaluationScorerAddResponseScorersAllowedTargetKind = "trajectory"
+)
+
+func (r EvaluationScorerAddResponseScorersAllowedTargetKind) IsKnown() bool {
+	switch r {
+	case EvaluationScorerAddResponseScorersAllowedTargetKindCase,
+		EvaluationScorerAddResponseScorersAllowedTargetKindComparison,
+		EvaluationScorerAddResponseScorersAllowedTargetKindTrajectory:
+		return true
+	}
+	return false
 }
 
 type EvaluationScorerAddResponseScorersValueType string
@@ -279,17 +436,27 @@ func (r EvaluationScorerRegisterResponseScorersValueType) IsKnown() bool {
 	return false
 }
 
+type EvaluationScorerListParams struct {
+	// Namespace that assigned the scope reference.
+	//
+	// Defaults to "wandb" if not set.
+	Namespace param.Field[string] `path:"namespace" api:"required"`
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
+	//
+	// Use [option.WithScopeID] on the client to set a global default for this field.
+	ScopeID param.Field[string] `path:"scope_id" api:"required"`
+}
+
 type EvaluationScorerAddParams struct {
 	// Namespace that assigned the scope reference.
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -317,12 +484,9 @@ type EvaluationScorerRegisterParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string]                                 `path:"scope_id" api:"required"`

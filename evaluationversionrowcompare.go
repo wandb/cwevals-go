@@ -54,12 +54,13 @@ func NewEvaluationVersionRowCompareService(opts ...option.RequestOption) (r *Eva
 // cannot take it, by the value's type or because the column holds JSON, negated or
 // not. The request fails only when no version can take the comparison.
 //
-// `order_by` names one column of one compared version, as in
-// `v."<evaluation_version_id>".s.accuracy desc` or
-// `v."<evaluation_version_id>".example_key`. Rows without that version sort last.
-// Without `order_by`, rows follow the reference's order, then each later version's
-// rows that earlier versions lack. Filtering and ordering apply before pagination,
-// and every page reports the total.
+// `order_by` accepts up to five comma-separated columns, each qualified by its
+// compared version, as in `v."<evaluation_version_id>".s.accuracy desc` or
+// `v."<evaluation_version_id>".example_key`. Each later column breaks ties in the
+// earlier columns. Missing values sort last for each column. Without `order_by`,
+// rows follow the reference's order, then each later version's rows that earlier
+// versions lack. Filtering and ordering apply before pagination, and every page
+// reports the total.
 //
 // Column selections resolve against the union of compared versions. Each version's
 // row returns only the selected fields and scores it has, including its own input
@@ -122,6 +123,49 @@ func (r *EvaluationVersionRowCompareService) List(
 	return res, err
 }
 
+// Aligns examples as in the row comparison and summarizes numeric and boolean
+// scores by version and scorer version. Each version contributes its own non-null
+// scores, including unmatched examples. Grouping and exclusions use the first
+// present version in request order. If the filtered row count exceeds 2,000 before
+// exclusions, both result arrays are empty.
+//
+// Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+// with 413 Request Entity Too Large.
+func (r *EvaluationVersionRowCompareService) Rollups(
+	ctx context.Context,
+	evaluationVersionID string,
+	params EvaluationVersionRowCompareRollupsParams,
+	opts ...option.RequestOption,
+) (res *EvaluationVersionRowCompareRollupsResponse, err error) {
+	opts = slices.Concat(r.Options, opts)
+	precfg, err := requestconfig.PreRequestOptions(opts...)
+	if err != nil {
+		return nil, err
+	}
+	requestconfig.UseDefaultParam(&params.Namespace, precfg.Namespace)
+	requestconfig.UseDefaultParam(&params.ScopeID, precfg.ScopeID)
+	if params.Namespace.Value == "" {
+		err = errors.New("missing required namespace parameter")
+		return nil, err
+	}
+	if params.ScopeID.Value == "" {
+		err = errors.New("missing required scope_id parameter")
+		return nil, err
+	}
+	if evaluationVersionID == "" {
+		err = errors.New("missing required evaluation_version_id parameter")
+		return nil, err
+	}
+	path := fmt.Sprintf(
+		"v1/namespaces/%s/scopes/%s/evaluation-versions/%s/rows/compare/rollups",
+		params.Namespace,
+		params.ScopeID,
+		evaluationVersionID,
+	)
+	err = requestconfig.ExecuteNewRequest(ctx, http.MethodPost, path, params, &res, opts...)
+	return res, err
+}
+
 // Returns the same comparison as compare-evaluation-version-rows, with the
 // parameters supplied in a JSON body. Use this operation when the parameters are
 // too large for a URL.
@@ -155,6 +199,56 @@ func (r *EvaluationVersionRowCompareService) Search(
 	}
 	path := fmt.Sprintf(
 		"v1/namespaces/%s/scopes/%s/evaluation-versions/%s/rows/compare/search",
+		params.Namespace,
+		params.ScopeID,
+		evaluationVersionID,
+	)
+	err = requestconfig.ExecuteNewRequest(ctx, http.MethodPost, path, params, &res, opts...)
+	return res, err
+}
+
+// Matches the reference version's rows with one compared version's rows by example
+// key and summarizes paired score deltas for 1 to 100 numeric or boolean score
+// columns in one pass without returning row payloads.
+//
+// For each score, returns paired and uncomparable row counts, increase, decrease,
+// and tie counts, direction-aware improved and regressed counts when
+// higher_is_better is supplied or declared without conflict by the scorer
+// versions, paired means, mean delta (compared minus reference), sample standard
+// deviation, standard error, the two-sided 95% Student's t confidence interval,
+// and whether that interval excludes zero. Standard deviation, standard error,
+// confidence interval, and significance are null when fewer than two rows are
+// paired.
+//
+// Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+// with 413 Request Entity Too Large.
+func (r *EvaluationVersionRowCompareService) Summarize(
+	ctx context.Context,
+	evaluationVersionID string,
+	params EvaluationVersionRowCompareSummarizeParams,
+	opts ...option.RequestOption,
+) (res *EvaluationVersionRowCompareSummarizeResponse, err error) {
+	opts = slices.Concat(r.Options, opts)
+	precfg, err := requestconfig.PreRequestOptions(opts...)
+	if err != nil {
+		return nil, err
+	}
+	requestconfig.UseDefaultParam(&params.Namespace, precfg.Namespace)
+	requestconfig.UseDefaultParam(&params.ScopeID, precfg.ScopeID)
+	if params.Namespace.Value == "" {
+		err = errors.New("missing required namespace parameter")
+		return nil, err
+	}
+	if params.ScopeID.Value == "" {
+		err = errors.New("missing required scope_id parameter")
+		return nil, err
+	}
+	if evaluationVersionID == "" {
+		err = errors.New("missing required evaluation_version_id parameter")
+		return nil, err
+	}
+	path := fmt.Sprintf(
+		"v1/namespaces/%s/scopes/%s/evaluation-versions/%s/rows/compare/summary",
 		params.Namespace,
 		params.ScopeID,
 		evaluationVersionID,
@@ -383,6 +477,128 @@ func (r EvaluationVersionRowCompareListResponseRowsDeltaChange) IsKnown() bool {
 	return false
 }
 
+type EvaluationVersionRowCompareRollupsResponse struct {
+	Groups []EvaluationVersionRowCompareRollupsResponseGroup `json:"groups" api:"required"`
+	// Largest filtered row count that can be summarized.
+	MaxRows int64                                               `json:"max_rows" api:"required"`
+	Overall []EvaluationVersionRowCompareRollupsResponseOverall `json:"overall"  api:"required"`
+	// Filtered rows before exclusions.
+	TotalRows int64                                          `json:"total_rows" api:"required"`
+	JSON      evaluationVersionRowCompareRollupsResponseJSON `json:"-"`
+}
+
+// evaluationVersionRowCompareRollupsResponseJSON contains the JSON metadata for
+// the struct [EvaluationVersionRowCompareRollupsResponse]
+type evaluationVersionRowCompareRollupsResponseJSON struct {
+	Groups      apijson.Field
+	MaxRows     apijson.Field
+	Overall     apijson.Field
+	TotalRows   apijson.Field
+	raw         string
+	ExtraFields map[string]apijson.Field
+}
+
+func (r *EvaluationVersionRowCompareRollupsResponse) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationVersionRowCompareRollupsResponseJSON) RawJSON() string {
+	return r.raw
+}
+
+type EvaluationVersionRowCompareRollupsResponseGroup struct {
+	Scores []EvaluationVersionRowCompareRollupsResponseGroupsScore `json:"scores" api:"required"`
+	Value  interface{}                                             `json:"value"  api:"required"`
+	JSON   evaluationVersionRowCompareRollupsResponseGroupJSON     `json:"-"`
+}
+
+// evaluationVersionRowCompareRollupsResponseGroupJSON contains the JSON metadata
+// for the struct [EvaluationVersionRowCompareRollupsResponseGroup]
+type evaluationVersionRowCompareRollupsResponseGroupJSON struct {
+	Scores      apijson.Field
+	Value       apijson.Field
+	raw         string
+	ExtraFields map[string]apijson.Field
+}
+
+func (r *EvaluationVersionRowCompareRollupsResponseGroup) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationVersionRowCompareRollupsResponseGroupJSON) RawJSON() string {
+	return r.raw
+}
+
+type EvaluationVersionRowCompareRollupsResponseGroupsScore struct {
+	// Number of non-null scores.
+	Count               int64  `json:"count"                 api:"required"`
+	EvaluationVersionID string `json:"evaluation_version_id" api:"required" format:"uuid"`
+	// Percentage of boolean scores that are false, otherwise null.
+	FalsePercent float64 `json:"false_percent" api:"required,nullable"`
+	// Arithmetic mean for numeric scores, otherwise null.
+	Mean            float64 `json:"mean"              api:"required,nullable"`
+	ScorerVersionID string  `json:"scorer_version_id" api:"required"          format:"uuid"`
+	// Percentage of boolean scores that are true, otherwise null.
+	TruePercent float64                                                   `json:"true_percent" api:"required,nullable"`
+	JSON        evaluationVersionRowCompareRollupsResponseGroupsScoreJSON `json:"-"`
+}
+
+// evaluationVersionRowCompareRollupsResponseGroupsScoreJSON contains the JSON
+// metadata for the struct [EvaluationVersionRowCompareRollupsResponseGroupsScore]
+type evaluationVersionRowCompareRollupsResponseGroupsScoreJSON struct {
+	Count               apijson.Field
+	EvaluationVersionID apijson.Field
+	FalsePercent        apijson.Field
+	Mean                apijson.Field
+	ScorerVersionID     apijson.Field
+	TruePercent         apijson.Field
+	raw                 string
+	ExtraFields         map[string]apijson.Field
+}
+
+func (r *EvaluationVersionRowCompareRollupsResponseGroupsScore) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationVersionRowCompareRollupsResponseGroupsScoreJSON) RawJSON() string {
+	return r.raw
+}
+
+type EvaluationVersionRowCompareRollupsResponseOverall struct {
+	// Number of non-null scores.
+	Count               int64  `json:"count"                 api:"required"`
+	EvaluationVersionID string `json:"evaluation_version_id" api:"required" format:"uuid"`
+	// Percentage of boolean scores that are false, otherwise null.
+	FalsePercent float64 `json:"false_percent" api:"required,nullable"`
+	// Arithmetic mean for numeric scores, otherwise null.
+	Mean            float64 `json:"mean"              api:"required,nullable"`
+	ScorerVersionID string  `json:"scorer_version_id" api:"required"          format:"uuid"`
+	// Percentage of boolean scores that are true, otherwise null.
+	TruePercent float64                                               `json:"true_percent" api:"required,nullable"`
+	JSON        evaluationVersionRowCompareRollupsResponseOverallJSON `json:"-"`
+}
+
+// evaluationVersionRowCompareRollupsResponseOverallJSON contains the JSON metadata
+// for the struct [EvaluationVersionRowCompareRollupsResponseOverall]
+type evaluationVersionRowCompareRollupsResponseOverallJSON struct {
+	Count               apijson.Field
+	EvaluationVersionID apijson.Field
+	FalsePercent        apijson.Field
+	Mean                apijson.Field
+	ScorerVersionID     apijson.Field
+	TruePercent         apijson.Field
+	raw                 string
+	ExtraFields         map[string]apijson.Field
+}
+
+func (r *EvaluationVersionRowCompareRollupsResponseOverall) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationVersionRowCompareRollupsResponseOverallJSON) RawJSON() string {
+	return r.raw
+}
+
 type EvaluationVersionRowCompareSearchResponse struct {
 	Rows []EvaluationVersionRowCompareSearchResponseRow `json:"rows" api:"required"`
 	// Matched rows across every page.
@@ -604,17 +820,137 @@ func (r EvaluationVersionRowCompareSearchResponseRowsDeltaChange) IsKnown() bool
 	return false
 }
 
+type EvaluationVersionRowCompareSummarizeResponse struct {
+	Scores []EvaluationVersionRowCompareSummarizeResponseScore `json:"scores" api:"required"`
+	// Kept matched rows across both versions.
+	TotalRows int64                                            `json:"total_rows" api:"required"`
+	JSON      evaluationVersionRowCompareSummarizeResponseJSON `json:"-"`
+}
+
+// evaluationVersionRowCompareSummarizeResponseJSON contains the JSON metadata for
+// the struct [EvaluationVersionRowCompareSummarizeResponse]
+type evaluationVersionRowCompareSummarizeResponseJSON struct {
+	Scores      apijson.Field
+	TotalRows   apijson.Field
+	raw         string
+	ExtraFields map[string]apijson.Field
+}
+
+func (r *EvaluationVersionRowCompareSummarizeResponse) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationVersionRowCompareSummarizeResponseJSON) RawJSON() string {
+	return r.raw
+}
+
+type EvaluationVersionRowCompareSummarizeResponseScore struct {
+	// Lower bound of the two-sided 95% Student's t confidence interval for mean_delta,
+	// or null when paired_count is less than 2.
+	Ci95Lower float64 `json:"ci_95_lower" api:"required,nullable"`
+	// Upper bound of the two-sided 95% Student's t confidence interval for mean_delta,
+	// or null when paired_count is less than 2.
+	Ci95Upper float64 `json:"ci_95_upper" api:"required,nullable"`
+	// Mean of compared scores over paired rows, or null when paired_count is 0.
+	ComparedMean float64 `json:"compared_mean" api:"required,nullable"`
+	// Paired rows where the compared score is below the reference score.
+	DecreasedCount int64 `json:"decreased_count"  api:"required"`
+	HigherIsBetter bool  `json:"higher_is_better" api:"required,nullable"`
+	// Paired rows that improved under higher_is_better, or null when direction is
+	// unset.
+	ImprovedCount int64 `json:"improved_count" api:"required,nullable"`
+	// Paired rows where the compared score exceeds the reference score.
+	IncreasedCount int64 `json:"increased_count" api:"required"`
+	// Mean of compared minus reference scores over paired rows, or null when
+	// paired_count is 0.
+	MeanDelta float64 `json:"mean_delta" api:"required,nullable"`
+	Name      string  `json:"name"       api:"required"`
+	// Matched rows where both versions have a non-null score.
+	PairedCount int64 `json:"paired_count" api:"required"`
+	// Mean of reference scores over paired rows, or null when paired_count is 0.
+	ReferenceMean float64 `json:"reference_mean" api:"required,nullable"`
+	// Paired rows that regressed under higher_is_better, or null when direction is
+	// unset.
+	RegressedCount int64 `json:"regressed_count" api:"required,nullable"`
+	// True when the two-sided 95% confidence interval excludes zero, or null when
+	// paired_count is less than 2. When all paired deltas are equal, the interval is
+	// the single observed delta and significance is true only if that delta is
+	// nonzero. Computed per score without multiple-testing adjustment, using the same
+	// t interval on -1, 0, and 1 deltas for boolean scores.
+	Significant bool `json:"significant" api:"required,nullable"`
+	// Standard error of the paired mean delta, or null when paired_count is less
+	// than 2.
+	StandardError float64 `json:"standard_error" api:"required,nullable"`
+	// Sample standard deviation of paired deltas, or null when paired_count is less
+	// than 2.
+	StddevDelta float64 `json:"stddev_delta" api:"required,nullable"`
+	// Paired rows where the compared and reference scores are equal.
+	UnchangedCount int64 `json:"unchanged_count" api:"required"`
+	// Kept matched rows missing a row or non-null score in either version.
+	UncomparableCount int64                                                       `json:"uncomparable_count" api:"required"`
+	ValueType         EvaluationVersionRowCompareSummarizeResponseScoresValueType `json:"value_type"         api:"required"`
+	JSON              evaluationVersionRowCompareSummarizeResponseScoreJSON       `json:"-"`
+}
+
+// evaluationVersionRowCompareSummarizeResponseScoreJSON contains the JSON metadata
+// for the struct [EvaluationVersionRowCompareSummarizeResponseScore]
+type evaluationVersionRowCompareSummarizeResponseScoreJSON struct {
+	Ci95Lower         apijson.Field
+	Ci95Upper         apijson.Field
+	ComparedMean      apijson.Field
+	DecreasedCount    apijson.Field
+	HigherIsBetter    apijson.Field
+	ImprovedCount     apijson.Field
+	IncreasedCount    apijson.Field
+	MeanDelta         apijson.Field
+	Name              apijson.Field
+	PairedCount       apijson.Field
+	ReferenceMean     apijson.Field
+	RegressedCount    apijson.Field
+	Significant       apijson.Field
+	StandardError     apijson.Field
+	StddevDelta       apijson.Field
+	UnchangedCount    apijson.Field
+	UncomparableCount apijson.Field
+	ValueType         apijson.Field
+	raw               string
+	ExtraFields       map[string]apijson.Field
+}
+
+func (r *EvaluationVersionRowCompareSummarizeResponseScore) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r evaluationVersionRowCompareSummarizeResponseScoreJSON) RawJSON() string {
+	return r.raw
+}
+
+type EvaluationVersionRowCompareSummarizeResponseScoresValueType string
+
+const (
+	EvaluationVersionRowCompareSummarizeResponseScoresValueTypeBoolean EvaluationVersionRowCompareSummarizeResponseScoresValueType = "boolean"
+	EvaluationVersionRowCompareSummarizeResponseScoresValueTypeInteger EvaluationVersionRowCompareSummarizeResponseScoresValueType = "integer"
+	EvaluationVersionRowCompareSummarizeResponseScoresValueTypeNumber  EvaluationVersionRowCompareSummarizeResponseScoresValueType = "number"
+)
+
+func (r EvaluationVersionRowCompareSummarizeResponseScoresValueType) IsKnown() bool {
+	switch r {
+	case EvaluationVersionRowCompareSummarizeResponseScoresValueTypeBoolean,
+		EvaluationVersionRowCompareSummarizeResponseScoresValueTypeInteger,
+		EvaluationVersionRowCompareSummarizeResponseScoresValueTypeNumber:
+		return true
+	}
+	return false
+}
+
 type EvaluationVersionRowCompareListParams struct {
 	// Namespace that assigned the scope reference.
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -635,9 +971,9 @@ type EvaluationVersionRowCompareListParams struct {
 	// Whether higher scores are better. Set to false when lower scores are better.
 	// Requires delta_score.
 	DeltaHigherIsBetter param.Field[bool] `query:"delta_higher_is_better"`
-	// Score column name for a row delta. Requires delta_higher_is_better and exactly
-	// one compare_to version. The score must be numeric or boolean, with the same type
-	// wherever present. A score absent from one version is uncomparable.
+	// Score column name for a row delta. Requires delta_higher_is_better and one
+	// selected compared version. The score must be numeric or boolean, with the same
+	// type wherever present. A score absent from one version is uncomparable.
 	DeltaScore param.Field[string] `query:"delta_score"`
 	// Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
 	// group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
@@ -700,17 +1036,103 @@ func (r EvaluationVersionRowCompareListParamsDeltaChange) IsKnown() bool {
 	return false
 }
 
+type EvaluationVersionRowCompareRollupsParams struct {
+	// Namespace that assigned the scope reference.
+	//
+	// Defaults to "wandb" if not set.
+	Namespace param.Field[string] `path:"namespace" api:"required"`
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
+	//
+	// Use [option.WithScopeID] on the client to set a global default for this field.
+	ScopeID param.Field[string] `path:"scope_id" api:"required"`
+	// Other evaluation versions in comparison order.
+	CompareTo param.Field[[]string] `json:"compare_to" api:"required" format:"uuid"`
+	// Selects a change classification before pagination. Requires delta_score and
+	// delta_higher_is_better. Rows or scores missing from either version do not pass.
+	DeltaChange param.Field[EvaluationVersionRowCompareRollupsParamsDeltaChange] `json:"delta_change"`
+	// Version from compare_to to compare with the reference. Required for deltas with
+	// multiple compared versions.
+	DeltaCompareTo param.Field[string] `json:"delta_compare_to" format:"uuid"`
+	// Whether higher scores are better. Set to false when lower scores are better.
+	// Requires delta_score.
+	DeltaHigherIsBetter param.Field[bool] `json:"delta_higher_is_better"`
+	// Score column name for a row delta. Requires delta_higher_is_better and one
+	// selected compared version. The score must be numeric or boolean, with the same
+	// type wherever present. A score absent from one version is uncomparable.
+	DeltaScore param.Field[string] `json:"delta_score"`
+	// Exclude matching rows from all statistics. Use
+	// example:<example_key>#<zero-based occurrence>, case:<case_id> without an example
+	// key, or legacy:<evaluation_version_id>:<case_id> for rows without a match hash.
+	ExcludedExamples param.Field[[]string] `json:"excluded_examples"`
+	// Top-level key, required only for input or metadata grouping.
+	Field param.Field[string] `json:"field"`
+	// Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
+	// group expressions and are required to mix AND and OR at one level. Parentheses
+	// nest at most 32 deep. NOT and - bind tighter than AND and OR. A filter can
+	// contain at most 100 predicates and 65,536 bytes of normalized JSON literals in
+	// total. In string comparisons with = or !=, \* matches zero or more characters.
+	// Each version's row is tested on its own, and a matched row is kept when any
+	// version passes.
+	Filter param.Field[string] `json:"filter"`
+	// Also summarize by the first available row's input field, metadata field, or
+	// variant. Missing and null values share a group.
+	GroupBy param.Field[EvaluationVersionRowCompareRollupsParamsGroupBy] `json:"group_by"`
+}
+
+func (r EvaluationVersionRowCompareRollupsParams) MarshalJSON() (data []byte, err error) {
+	return apijson.MarshalRoot(r)
+}
+
+// Selects a change classification before pagination. Requires delta_score and
+// delta_higher_is_better. Rows or scores missing from either version do not pass.
+type EvaluationVersionRowCompareRollupsParamsDeltaChange string
+
+const (
+	EvaluationVersionRowCompareRollupsParamsDeltaChangeImproved  EvaluationVersionRowCompareRollupsParamsDeltaChange = "improved"
+	EvaluationVersionRowCompareRollupsParamsDeltaChangeRegressed EvaluationVersionRowCompareRollupsParamsDeltaChange = "regressed"
+	EvaluationVersionRowCompareRollupsParamsDeltaChangeUnchanged EvaluationVersionRowCompareRollupsParamsDeltaChange = "unchanged"
+)
+
+func (r EvaluationVersionRowCompareRollupsParamsDeltaChange) IsKnown() bool {
+	switch r {
+	case EvaluationVersionRowCompareRollupsParamsDeltaChangeImproved,
+		EvaluationVersionRowCompareRollupsParamsDeltaChangeRegressed,
+		EvaluationVersionRowCompareRollupsParamsDeltaChangeUnchanged:
+		return true
+	}
+	return false
+}
+
+// Also summarize by the first available row's input field, metadata field, or
+// variant. Missing and null values share a group.
+type EvaluationVersionRowCompareRollupsParamsGroupBy string
+
+const (
+	EvaluationVersionRowCompareRollupsParamsGroupByInput    EvaluationVersionRowCompareRollupsParamsGroupBy = "input"
+	EvaluationVersionRowCompareRollupsParamsGroupByMetadata EvaluationVersionRowCompareRollupsParamsGroupBy = "metadata"
+	EvaluationVersionRowCompareRollupsParamsGroupByVariant  EvaluationVersionRowCompareRollupsParamsGroupBy = "variant"
+)
+
+func (r EvaluationVersionRowCompareRollupsParamsGroupBy) IsKnown() bool {
+	switch r {
+	case EvaluationVersionRowCompareRollupsParamsGroupByInput,
+		EvaluationVersionRowCompareRollupsParamsGroupByMetadata,
+		EvaluationVersionRowCompareRollupsParamsGroupByVariant:
+		return true
+	}
+	return false
+}
+
 type EvaluationVersionRowCompareSearchParams struct {
 	// Namespace that assigned the scope reference.
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -727,13 +1149,18 @@ type EvaluationVersionRowCompareSearchParams struct {
 	// Selects a change classification before pagination. Requires delta_score and
 	// delta_higher_is_better. Rows or scores missing from either version do not pass.
 	DeltaChange param.Field[EvaluationVersionRowCompareSearchParamsDeltaChange] `json:"delta_change"`
+	// Version from compare_to to compare with the reference. Required for deltas with
+	// multiple compared versions.
+	DeltaCompareTo param.Field[string] `json:"delta_compare_to" format:"uuid"`
 	// Whether higher scores are better. Set to false when lower scores are better.
 	// Requires delta_score.
 	DeltaHigherIsBetter param.Field[bool] `json:"delta_higher_is_better"`
-	// Score column name for a row delta. Requires delta_higher_is_better and exactly
-	// one compare_to version. The score must be numeric or boolean, with the same type
-	// wherever present. A score absent from one version is uncomparable.
+	// Score column name for a row delta. Requires delta_higher_is_better and one
+	// selected compared version. The score must be numeric or boolean, with the same
+	// type wherever present. A score absent from one version is uncomparable.
 	DeltaScore param.Field[string] `json:"delta_score"`
+	// Top-level key, required only for input or metadata grouping.
+	Field param.Field[string] `json:"field"`
 	// Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
 	// group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
 	// at one level needs parentheses. Parentheses nest at most 32 deep. A number
@@ -755,6 +1182,9 @@ type EvaluationVersionRowCompareSearchParams struct {
 	//
 	//	variant = "model-a" AND i.split = "test"
 	Filter param.Field[string] `json:"filter"`
+	// Order by the first present row's group before order_by. Missing and null values
+	// sort together last.
+	GroupBy param.Field[EvaluationVersionRowCompareSearchParamsGroupBy] `json:"group_by"`
 	// Include each score's attributes object in the response, such as judge
 	// rationales. Omit or set to false to leave score attributes out.
 	IncludeScoreAttributes param.Field[bool] `json:"include_score_attributes"`
@@ -788,4 +1218,67 @@ func (r EvaluationVersionRowCompareSearchParamsDeltaChange) IsKnown() bool {
 		return true
 	}
 	return false
+}
+
+// Order by the first present row's group before order_by. Missing and null values
+// sort together last.
+type EvaluationVersionRowCompareSearchParamsGroupBy string
+
+const (
+	EvaluationVersionRowCompareSearchParamsGroupByInput    EvaluationVersionRowCompareSearchParamsGroupBy = "input"
+	EvaluationVersionRowCompareSearchParamsGroupByMetadata EvaluationVersionRowCompareSearchParamsGroupBy = "metadata"
+	EvaluationVersionRowCompareSearchParamsGroupByVariant  EvaluationVersionRowCompareSearchParamsGroupBy = "variant"
+)
+
+func (r EvaluationVersionRowCompareSearchParamsGroupBy) IsKnown() bool {
+	switch r {
+	case EvaluationVersionRowCompareSearchParamsGroupByInput,
+		EvaluationVersionRowCompareSearchParamsGroupByMetadata,
+		EvaluationVersionRowCompareSearchParamsGroupByVariant:
+		return true
+	}
+	return false
+}
+
+type EvaluationVersionRowCompareSummarizeParams struct {
+	// Namespace that assigned the scope reference.
+	//
+	// Defaults to "wandb" if not set.
+	Namespace param.Field[string] `path:"namespace" api:"required"`
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
+	//
+	// Use [option.WithScopeID] on the client to set a global default for this field.
+	ScopeID param.Field[string] `path:"scope_id" api:"required"`
+	// EvaluationVersion ID to compare with the reference version.
+	CompareTo param.Field[string] `json:"compare_to" api:"required" format:"uuid"`
+	// Numeric or boolean score columns to summarize. Names must be unique.
+	Scores param.Field[[]EvaluationVersionRowCompareSummarizeParamsScore] `json:"scores" api:"required"`
+	// Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
+	// group expressions and are required to mix AND and OR at one level. Parentheses
+	// nest at most 32 deep. NOT and - bind tighter than AND and OR. A filter can
+	// contain at most 100 predicates and 65,536 bytes of normalized JSON literals in
+	// total. In string comparisons with = or !=, \* matches zero or more characters.
+	// Each version's row is tested on its own, and a matched row is kept when either
+	// version passes.
+	Filter param.Field[string] `json:"filter"`
+}
+
+func (r EvaluationVersionRowCompareSummarizeParams) MarshalJSON() (data []byte, err error) {
+	return apijson.MarshalRoot(r)
+}
+
+type EvaluationVersionRowCompareSummarizeParamsScore struct {
+	// Score column name to summarize across matched rows. Must be numeric or boolean
+	// with the same type wherever present.
+	Name param.Field[string] `json:"name" api:"required"`
+	// Overrides the compared scorer versions' direction when classifying improved and
+	// regressed counts. When omitted, uses the compared scorer versions'
+	// non-conflicting higher_is_better setting if set.
+	HigherIsBetter param.Field[bool] `json:"higher_is_better"`
+}
+
+func (r EvaluationVersionRowCompareSummarizeParamsScore) MarshalJSON() (data []byte, err error) {
+	return apijson.MarshalRoot(r)
 }

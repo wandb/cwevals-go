@@ -42,11 +42,12 @@ func NewEvaluationViewService(opts ...option.RequestOption) (r *EvaluationViewSe
 // Creates a named project-shared view retaining dynamic run filters, grouping,
 // column visibility and order, sort criteria, metric settings, and optional client
 // attributes. View names do not need to be unique within a scope. Any referenced
-// dataset IDs must exist in this scope. When credentials identify a W&B user, the
-// new view is also recorded in that user's recently used views. Returns 501
-// `not_implemented` without consuming the idempotency key when the evaluation-view
-// schema is not installed. A retry with the same `Idempotency-Key` replays the
-// first response.
+// dataset IDs must exist in this scope. `created_within` cannot be combined with
+// `created_after` or `created_before` in the view's filters. When credentials
+// identify a W&B user, the new view is also recorded in that user's recently used
+// views. Returns 501 `not_implemented` without consuming the idempotency key when
+// the evaluation-view schema is not installed. A retry with the same
+// `Idempotency-Key` replays the first response.
 //
 // Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
 // with 413 Request Entity Too Large.
@@ -78,9 +79,10 @@ func (r *EvaluationViewService) New(
 // Explicitly saves updates to the view's name, definition, attributes, or any
 // combination so other project members see the updated configuration. Omitted
 // fields keep their saved values, and definition and attributes are replaced as
-// whole objects. An empty body or explicit null for name, definition, or
-// attributes is rejected. When credentials identify a W&B user, saving also
-// updates that user's recent usage timestamp. Concurrent saves are
+// whole objects. `created_within` cannot be combined with `created_after` or
+// `created_before` in the view's filters. An empty body or explicit null for name,
+// definition, or attributes is rejected. When credentials identify a W&B user,
+// saving also updates that user's recent usage timestamp. Concurrent saves are
 // last-writer-wins. Returns 501 `not_implemented` without consuming the
 // idempotency key when the evaluation-view schema is not installed. A retry with
 // the same `Idempotency-Key` replays the first response.
@@ -234,15 +236,18 @@ func (r *EvaluationViewService) Get(
 // Dynamically lists live evaluations in this scope matching the saved view's run
 // filters without modifying the saved view. Evaluations logged after the view was
 // saved appear automatically when they match its dataset, name, creation-time,
-// creator, tag, and attribute filters. When tag or attribute filters are
+// creator, tag, and attribute filters. A saved `created_within` is measured back
+// from the time of the first page's request, and `next_cursor` carries that time,
+// so every page has the same lower bound. When tag or attribute filters are
 // configured, one request scans a bounded number of candidate evaluations and may
 // return fewer than `limit` items (including zero) with a non-empty `next_cursor`.
-// Keep paging until `next_cursor` is empty. Persisted metric range filters remain
-// part of the view definition for metric-aware clients. Views with `own_only`
-// enabled require credentials that identify a W&B user and return 403
-// `caller_identity_required` otherwise. An absent, deleted, or foreign view
-// returns 404. Returns 501 `not_implemented` when the required schema is not
-// installed.
+// Keep paging until `next_cursor` is empty. A view with a saved `filter` returns
+// 501 `not_implemented` until the deployment turns on attribute index reads.
+// Persisted metric range filters remain part of the view definition for
+// metric-aware clients. Views with `own_only` enabled require credentials that
+// identify a W&B user and return 403 `caller_identity_required` otherwise. An
+// absent, deleted, or foreign view returns 404. Returns 501 `not_implemented` when
+// the required schema is not installed.
 func (r *EvaluationViewService) ListEvaluations(
 	ctx context.Context,
 	evaluationViewID string,
@@ -430,9 +435,17 @@ type EvaluationViewNewResponseDefinitionFilters struct {
 	CreatedAfter time.Time `json:"created_after" format:"date-time"`
 	// Keep only evaluations created before this UTC timestamp.
 	CreatedBefore time.Time `json:"created_before" format:"date-time"`
+	// Keep only evaluations created within this ISO 8601 day duration before the first
+	// page's request time, from P1D to P366D, such as P7D. The view stores the
+	// duration, not a timestamp.
+	CreatedWithin string `json:"created_within"`
 	// Keep only evaluations whose source dataset is in this list. Omit or leave empty
 	// to include every dataset.
 	DatasetIDs []string `json:"dataset_ids" api:"nullable" format:"uuid"`
+	// Attribute filter with the grammar of the list-evaluations filter parameter, such
+	// as a.harness = "codex" AND a.tools:"web_search". It applies together with tags
+	// and attribute_filters. An invalid filter returns 400 when the view is saved.
+	Filter string `json:"filter"`
 	// Numeric metric range filters retained in the saved view configuration.
 	MetricFilters []EvaluationViewNewResponseDefinitionFiltersMetricFilter `json:"metric_filters" api:"nullable"`
 	// Case-insensitive substring matched against evaluation names.
@@ -451,7 +464,9 @@ type evaluationViewNewResponseDefinitionFiltersJSON struct {
 	AttributeFilters apijson.Field
 	CreatedAfter     apijson.Field
 	CreatedBefore    apijson.Field
+	CreatedWithin    apijson.Field
 	DatasetIDs       apijson.Field
+	Filter           apijson.Field
 	MetricFilters    apijson.Field
 	NameContains     apijson.Field
 	OwnOnly          apijson.Field
@@ -473,7 +488,8 @@ type EvaluationViewNewResponseDefinitionFiltersAttributeFilter struct {
 	Field string `json:"field" api:"required"`
 	// Allowed values for this attribute. Matches strings, booleans, JSON numbers
 	// (exact literal match, or 64-bit float comparison below 2^53), and any matching
-	// scalar element inside an array.
+	// scalar element inside an array. While attribute index reads are on, an attribute
+	// that holds an array of more than 1,000 elements matches no value.
 	Values []string                                                      `json:"values" api:"required"`
 	JSON   evaluationViewNewResponseDefinitionFiltersAttributeFilterJSON `json:"-"`
 }
@@ -552,8 +568,8 @@ func (r evaluationViewNewResponseDefinitionGroupingJSON) RawJSON() string {
 
 // Default and per-metric display and aggregation settings.
 type EvaluationViewNewResponseDefinitionMetrics struct {
-	// Default aggregation mode for metrics without an explicit setting. Use a
-	// per-metric setting to configure pass_at_k.
+	// Default aggregation mode for metrics without an explicit setting. Views do not
+	// support pass_at_k. Report pass@k as a metric instead.
 	DefaultAggregation EvaluationViewNewResponseDefinitionMetricsDefaultAggregation `json:"default_aggregation"`
 	// Per-metric aggregation, direction, and missing-score settings.
 	Settings []EvaluationViewNewResponseDefinitionMetricsSetting `json:"settings" api:"nullable"`
@@ -577,8 +593,8 @@ func (r evaluationViewNewResponseDefinitionMetricsJSON) RawJSON() string {
 	return r.raw
 }
 
-// Default aggregation mode for metrics without an explicit setting. Use a
-// per-metric setting to configure pass_at_k.
+// Default aggregation mode for metrics without an explicit setting. Views do not
+// support pass_at_k. Report pass@k as a metric instead.
 type EvaluationViewNewResponseDefinitionMetricsDefaultAggregation string
 
 const (
@@ -606,15 +622,14 @@ func (r EvaluationViewNewResponseDefinitionMetricsDefaultAggregation) IsKnown() 
 type EvaluationViewNewResponseDefinitionMetricsSetting struct {
 	// Metric name configured by this entry.
 	Name string `json:"name" api:"required"`
-	// Aggregation mode for this metric.
+	// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+	// as a metric instead.
 	Aggregation EvaluationViewNewResponseDefinitionMetricsSettingsAggregation `json:"aggregation"`
 	// Override whether higher values are better for this metric.
 	HigherIsBetter bool `json:"higher_is_better"`
 	// How missing scores contribute to this metric's aggregation.
 	MissingScores EvaluationViewNewResponseDefinitionMetricsSettingsMissingScores `json:"missing_scores"`
-	// Number of attempts k when aggregation is pass_at_k.
-	PassAtK int64                                                 `json:"pass_at_k"`
-	JSON    evaluationViewNewResponseDefinitionMetricsSettingJSON `json:"-"`
+	JSON          evaluationViewNewResponseDefinitionMetricsSettingJSON           `json:"-"`
 }
 
 // evaluationViewNewResponseDefinitionMetricsSettingJSON contains the JSON metadata
@@ -624,7 +639,6 @@ type evaluationViewNewResponseDefinitionMetricsSettingJSON struct {
 	Aggregation    apijson.Field
 	HigherIsBetter apijson.Field
 	MissingScores  apijson.Field
-	PassAtK        apijson.Field
 	raw            string
 	ExtraFields    map[string]apijson.Field
 }
@@ -637,17 +651,17 @@ func (r evaluationViewNewResponseDefinitionMetricsSettingJSON) RawJSON() string 
 	return r.raw
 }
 
-// Aggregation mode for this metric.
+// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+// as a metric instead.
 type EvaluationViewNewResponseDefinitionMetricsSettingsAggregation string
 
 const (
-	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMean    EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "mean"
-	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationSum     EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "sum"
-	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMin     EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "min"
-	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMax     EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "max"
-	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationCount   EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "count"
-	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationStddev  EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "stddev"
-	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationPassAtK EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "pass_at_k"
+	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMean   EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "mean"
+	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationSum    EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "sum"
+	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMin    EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "min"
+	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMax    EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "max"
+	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationCount  EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "count"
+	EvaluationViewNewResponseDefinitionMetricsSettingsAggregationStddev EvaluationViewNewResponseDefinitionMetricsSettingsAggregation = "stddev"
 )
 
 func (r EvaluationViewNewResponseDefinitionMetricsSettingsAggregation) IsKnown() bool {
@@ -657,8 +671,7 @@ func (r EvaluationViewNewResponseDefinitionMetricsSettingsAggregation) IsKnown()
 		EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMin,
 		EvaluationViewNewResponseDefinitionMetricsSettingsAggregationMax,
 		EvaluationViewNewResponseDefinitionMetricsSettingsAggregationCount,
-		EvaluationViewNewResponseDefinitionMetricsSettingsAggregationStddev,
-		EvaluationViewNewResponseDefinitionMetricsSettingsAggregationPassAtK:
+		EvaluationViewNewResponseDefinitionMetricsSettingsAggregationStddev:
 		return true
 	}
 	return false
@@ -848,9 +861,17 @@ type EvaluationViewUpdateResponseDefinitionFilters struct {
 	CreatedAfter time.Time `json:"created_after" format:"date-time"`
 	// Keep only evaluations created before this UTC timestamp.
 	CreatedBefore time.Time `json:"created_before" format:"date-time"`
+	// Keep only evaluations created within this ISO 8601 day duration before the first
+	// page's request time, from P1D to P366D, such as P7D. The view stores the
+	// duration, not a timestamp.
+	CreatedWithin string `json:"created_within"`
 	// Keep only evaluations whose source dataset is in this list. Omit or leave empty
 	// to include every dataset.
 	DatasetIDs []string `json:"dataset_ids" api:"nullable" format:"uuid"`
+	// Attribute filter with the grammar of the list-evaluations filter parameter, such
+	// as a.harness = "codex" AND a.tools:"web_search". It applies together with tags
+	// and attribute_filters. An invalid filter returns 400 when the view is saved.
+	Filter string `json:"filter"`
 	// Numeric metric range filters retained in the saved view configuration.
 	MetricFilters []EvaluationViewUpdateResponseDefinitionFiltersMetricFilter `json:"metric_filters" api:"nullable"`
 	// Case-insensitive substring matched against evaluation names.
@@ -869,7 +890,9 @@ type evaluationViewUpdateResponseDefinitionFiltersJSON struct {
 	AttributeFilters apijson.Field
 	CreatedAfter     apijson.Field
 	CreatedBefore    apijson.Field
+	CreatedWithin    apijson.Field
 	DatasetIDs       apijson.Field
+	Filter           apijson.Field
 	MetricFilters    apijson.Field
 	NameContains     apijson.Field
 	OwnOnly          apijson.Field
@@ -891,7 +914,8 @@ type EvaluationViewUpdateResponseDefinitionFiltersAttributeFilter struct {
 	Field string `json:"field" api:"required"`
 	// Allowed values for this attribute. Matches strings, booleans, JSON numbers
 	// (exact literal match, or 64-bit float comparison below 2^53), and any matching
-	// scalar element inside an array.
+	// scalar element inside an array. While attribute index reads are on, an attribute
+	// that holds an array of more than 1,000 elements matches no value.
 	Values []string                                                         `json:"values" api:"required"`
 	JSON   evaluationViewUpdateResponseDefinitionFiltersAttributeFilterJSON `json:"-"`
 }
@@ -971,8 +995,8 @@ func (r evaluationViewUpdateResponseDefinitionGroupingJSON) RawJSON() string {
 
 // Default and per-metric display and aggregation settings.
 type EvaluationViewUpdateResponseDefinitionMetrics struct {
-	// Default aggregation mode for metrics without an explicit setting. Use a
-	// per-metric setting to configure pass_at_k.
+	// Default aggregation mode for metrics without an explicit setting. Views do not
+	// support pass_at_k. Report pass@k as a metric instead.
 	DefaultAggregation EvaluationViewUpdateResponseDefinitionMetricsDefaultAggregation `json:"default_aggregation"`
 	// Per-metric aggregation, direction, and missing-score settings.
 	Settings []EvaluationViewUpdateResponseDefinitionMetricsSetting `json:"settings" api:"nullable"`
@@ -996,8 +1020,8 @@ func (r evaluationViewUpdateResponseDefinitionMetricsJSON) RawJSON() string {
 	return r.raw
 }
 
-// Default aggregation mode for metrics without an explicit setting. Use a
-// per-metric setting to configure pass_at_k.
+// Default aggregation mode for metrics without an explicit setting. Views do not
+// support pass_at_k. Report pass@k as a metric instead.
 type EvaluationViewUpdateResponseDefinitionMetricsDefaultAggregation string
 
 const (
@@ -1025,15 +1049,14 @@ func (r EvaluationViewUpdateResponseDefinitionMetricsDefaultAggregation) IsKnown
 type EvaluationViewUpdateResponseDefinitionMetricsSetting struct {
 	// Metric name configured by this entry.
 	Name string `json:"name" api:"required"`
-	// Aggregation mode for this metric.
+	// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+	// as a metric instead.
 	Aggregation EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation `json:"aggregation"`
 	// Override whether higher values are better for this metric.
 	HigherIsBetter bool `json:"higher_is_better"`
 	// How missing scores contribute to this metric's aggregation.
 	MissingScores EvaluationViewUpdateResponseDefinitionMetricsSettingsMissingScores `json:"missing_scores"`
-	// Number of attempts k when aggregation is pass_at_k.
-	PassAtK int64                                                    `json:"pass_at_k"`
-	JSON    evaluationViewUpdateResponseDefinitionMetricsSettingJSON `json:"-"`
+	JSON          evaluationViewUpdateResponseDefinitionMetricsSettingJSON           `json:"-"`
 }
 
 // evaluationViewUpdateResponseDefinitionMetricsSettingJSON contains the JSON
@@ -1043,7 +1066,6 @@ type evaluationViewUpdateResponseDefinitionMetricsSettingJSON struct {
 	Aggregation    apijson.Field
 	HigherIsBetter apijson.Field
 	MissingScores  apijson.Field
-	PassAtK        apijson.Field
 	raw            string
 	ExtraFields    map[string]apijson.Field
 }
@@ -1056,17 +1078,17 @@ func (r evaluationViewUpdateResponseDefinitionMetricsSettingJSON) RawJSON() stri
 	return r.raw
 }
 
-// Aggregation mode for this metric.
+// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+// as a metric instead.
 type EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation string
 
 const (
-	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMean    EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "mean"
-	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationSum     EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "sum"
-	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMin     EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "min"
-	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMax     EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "max"
-	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationCount   EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "count"
-	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationStddev  EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "stddev"
-	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationPassAtK EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "pass_at_k"
+	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMean   EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "mean"
+	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationSum    EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "sum"
+	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMin    EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "min"
+	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMax    EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "max"
+	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationCount  EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "count"
+	EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationStddev EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation = "stddev"
 )
 
 func (r EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation) IsKnown() bool {
@@ -1076,8 +1098,7 @@ func (r EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregation) IsKnow
 		EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMin,
 		EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationMax,
 		EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationCount,
-		EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationStddev,
-		EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationPassAtK:
+		EvaluationViewUpdateResponseDefinitionMetricsSettingsAggregationStddev:
 		return true
 	}
 	return false
@@ -1292,9 +1313,17 @@ type EvaluationViewListResponseEvaluationViewsDefinitionFilters struct {
 	CreatedAfter time.Time `json:"created_after" format:"date-time"`
 	// Keep only evaluations created before this UTC timestamp.
 	CreatedBefore time.Time `json:"created_before" format:"date-time"`
+	// Keep only evaluations created within this ISO 8601 day duration before the first
+	// page's request time, from P1D to P366D, such as P7D. The view stores the
+	// duration, not a timestamp.
+	CreatedWithin string `json:"created_within"`
 	// Keep only evaluations whose source dataset is in this list. Omit or leave empty
 	// to include every dataset.
 	DatasetIDs []string `json:"dataset_ids" api:"nullable" format:"uuid"`
+	// Attribute filter with the grammar of the list-evaluations filter parameter, such
+	// as a.harness = "codex" AND a.tools:"web_search". It applies together with tags
+	// and attribute_filters. An invalid filter returns 400 when the view is saved.
+	Filter string `json:"filter"`
 	// Numeric metric range filters retained in the saved view configuration.
 	MetricFilters []EvaluationViewListResponseEvaluationViewsDefinitionFiltersMetricFilter `json:"metric_filters" api:"nullable"`
 	// Case-insensitive substring matched against evaluation names.
@@ -1314,7 +1343,9 @@ type evaluationViewListResponseEvaluationViewsDefinitionFiltersJSON struct {
 	AttributeFilters apijson.Field
 	CreatedAfter     apijson.Field
 	CreatedBefore    apijson.Field
+	CreatedWithin    apijson.Field
 	DatasetIDs       apijson.Field
+	Filter           apijson.Field
 	MetricFilters    apijson.Field
 	NameContains     apijson.Field
 	OwnOnly          apijson.Field
@@ -1336,7 +1367,8 @@ type EvaluationViewListResponseEvaluationViewsDefinitionFiltersAttributeFilter s
 	Field string `json:"field" api:"required"`
 	// Allowed values for this attribute. Matches strings, booleans, JSON numbers
 	// (exact literal match, or 64-bit float comparison below 2^53), and any matching
-	// scalar element inside an array.
+	// scalar element inside an array. While attribute index reads are on, an attribute
+	// that holds an array of more than 1,000 elements matches no value.
 	Values []string                                                                      `json:"values" api:"required"`
 	JSON   evaluationViewListResponseEvaluationViewsDefinitionFiltersAttributeFilterJSON `json:"-"`
 }
@@ -1421,8 +1453,8 @@ func (r evaluationViewListResponseEvaluationViewsDefinitionGroupingJSON) RawJSON
 
 // Default and per-metric display and aggregation settings.
 type EvaluationViewListResponseEvaluationViewsDefinitionMetrics struct {
-	// Default aggregation mode for metrics without an explicit setting. Use a
-	// per-metric setting to configure pass_at_k.
+	// Default aggregation mode for metrics without an explicit setting. Views do not
+	// support pass_at_k. Report pass@k as a metric instead.
 	DefaultAggregation EvaluationViewListResponseEvaluationViewsDefinitionMetricsDefaultAggregation `json:"default_aggregation"`
 	// Per-metric aggregation, direction, and missing-score settings.
 	Settings []EvaluationViewListResponseEvaluationViewsDefinitionMetricsSetting `json:"settings" api:"nullable"`
@@ -1447,8 +1479,8 @@ func (r evaluationViewListResponseEvaluationViewsDefinitionMetricsJSON) RawJSON(
 	return r.raw
 }
 
-// Default aggregation mode for metrics without an explicit setting. Use a
-// per-metric setting to configure pass_at_k.
+// Default aggregation mode for metrics without an explicit setting. Views do not
+// support pass_at_k. Report pass@k as a metric instead.
 type EvaluationViewListResponseEvaluationViewsDefinitionMetricsDefaultAggregation string
 
 const (
@@ -1476,15 +1508,14 @@ func (r EvaluationViewListResponseEvaluationViewsDefinitionMetricsDefaultAggrega
 type EvaluationViewListResponseEvaluationViewsDefinitionMetricsSetting struct {
 	// Metric name configured by this entry.
 	Name string `json:"name" api:"required"`
-	// Aggregation mode for this metric.
+	// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+	// as a metric instead.
 	Aggregation EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation `json:"aggregation"`
 	// Override whether higher values are better for this metric.
 	HigherIsBetter bool `json:"higher_is_better"`
 	// How missing scores contribute to this metric's aggregation.
 	MissingScores EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsMissingScores `json:"missing_scores"`
-	// Number of attempts k when aggregation is pass_at_k.
-	PassAtK int64                                                                 `json:"pass_at_k"`
-	JSON    evaluationViewListResponseEvaluationViewsDefinitionMetricsSettingJSON `json:"-"`
+	JSON          evaluationViewListResponseEvaluationViewsDefinitionMetricsSettingJSON           `json:"-"`
 }
 
 // evaluationViewListResponseEvaluationViewsDefinitionMetricsSettingJSON contains
@@ -1495,7 +1526,6 @@ type evaluationViewListResponseEvaluationViewsDefinitionMetricsSettingJSON struc
 	Aggregation    apijson.Field
 	HigherIsBetter apijson.Field
 	MissingScores  apijson.Field
-	PassAtK        apijson.Field
 	raw            string
 	ExtraFields    map[string]apijson.Field
 }
@@ -1508,17 +1538,17 @@ func (r evaluationViewListResponseEvaluationViewsDefinitionMetricsSettingJSON) R
 	return r.raw
 }
 
-// Aggregation mode for this metric.
+// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+// as a metric instead.
 type EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation string
 
 const (
-	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMean    EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "mean"
-	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationSum     EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "sum"
-	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMin     EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "min"
-	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMax     EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "max"
-	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationCount   EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "count"
-	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationStddev  EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "stddev"
-	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationPassAtK EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "pass_at_k"
+	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMean   EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "mean"
+	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationSum    EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "sum"
+	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMin    EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "min"
+	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMax    EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "max"
+	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationCount  EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "count"
+	EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationStddev EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation = "stddev"
 )
 
 func (r EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregation) IsKnown() bool {
@@ -1528,8 +1558,7 @@ func (r EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggreg
 		EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMin,
 		EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationMax,
 		EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationCount,
-		EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationStddev,
-		EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationPassAtK:
+		EvaluationViewListResponseEvaluationViewsDefinitionMetricsSettingsAggregationStddev:
 		return true
 	}
 	return false
@@ -1721,9 +1750,17 @@ type EvaluationViewGetResponseDefinitionFilters struct {
 	CreatedAfter time.Time `json:"created_after" format:"date-time"`
 	// Keep only evaluations created before this UTC timestamp.
 	CreatedBefore time.Time `json:"created_before" format:"date-time"`
+	// Keep only evaluations created within this ISO 8601 day duration before the first
+	// page's request time, from P1D to P366D, such as P7D. The view stores the
+	// duration, not a timestamp.
+	CreatedWithin string `json:"created_within"`
 	// Keep only evaluations whose source dataset is in this list. Omit or leave empty
 	// to include every dataset.
 	DatasetIDs []string `json:"dataset_ids" api:"nullable" format:"uuid"`
+	// Attribute filter with the grammar of the list-evaluations filter parameter, such
+	// as a.harness = "codex" AND a.tools:"web_search". It applies together with tags
+	// and attribute_filters. An invalid filter returns 400 when the view is saved.
+	Filter string `json:"filter"`
 	// Numeric metric range filters retained in the saved view configuration.
 	MetricFilters []EvaluationViewGetResponseDefinitionFiltersMetricFilter `json:"metric_filters" api:"nullable"`
 	// Case-insensitive substring matched against evaluation names.
@@ -1742,7 +1779,9 @@ type evaluationViewGetResponseDefinitionFiltersJSON struct {
 	AttributeFilters apijson.Field
 	CreatedAfter     apijson.Field
 	CreatedBefore    apijson.Field
+	CreatedWithin    apijson.Field
 	DatasetIDs       apijson.Field
+	Filter           apijson.Field
 	MetricFilters    apijson.Field
 	NameContains     apijson.Field
 	OwnOnly          apijson.Field
@@ -1764,7 +1803,8 @@ type EvaluationViewGetResponseDefinitionFiltersAttributeFilter struct {
 	Field string `json:"field" api:"required"`
 	// Allowed values for this attribute. Matches strings, booleans, JSON numbers
 	// (exact literal match, or 64-bit float comparison below 2^53), and any matching
-	// scalar element inside an array.
+	// scalar element inside an array. While attribute index reads are on, an attribute
+	// that holds an array of more than 1,000 elements matches no value.
 	Values []string                                                      `json:"values" api:"required"`
 	JSON   evaluationViewGetResponseDefinitionFiltersAttributeFilterJSON `json:"-"`
 }
@@ -1843,8 +1883,8 @@ func (r evaluationViewGetResponseDefinitionGroupingJSON) RawJSON() string {
 
 // Default and per-metric display and aggregation settings.
 type EvaluationViewGetResponseDefinitionMetrics struct {
-	// Default aggregation mode for metrics without an explicit setting. Use a
-	// per-metric setting to configure pass_at_k.
+	// Default aggregation mode for metrics without an explicit setting. Views do not
+	// support pass_at_k. Report pass@k as a metric instead.
 	DefaultAggregation EvaluationViewGetResponseDefinitionMetricsDefaultAggregation `json:"default_aggregation"`
 	// Per-metric aggregation, direction, and missing-score settings.
 	Settings []EvaluationViewGetResponseDefinitionMetricsSetting `json:"settings" api:"nullable"`
@@ -1868,8 +1908,8 @@ func (r evaluationViewGetResponseDefinitionMetricsJSON) RawJSON() string {
 	return r.raw
 }
 
-// Default aggregation mode for metrics without an explicit setting. Use a
-// per-metric setting to configure pass_at_k.
+// Default aggregation mode for metrics without an explicit setting. Views do not
+// support pass_at_k. Report pass@k as a metric instead.
 type EvaluationViewGetResponseDefinitionMetricsDefaultAggregation string
 
 const (
@@ -1897,15 +1937,14 @@ func (r EvaluationViewGetResponseDefinitionMetricsDefaultAggregation) IsKnown() 
 type EvaluationViewGetResponseDefinitionMetricsSetting struct {
 	// Metric name configured by this entry.
 	Name string `json:"name" api:"required"`
-	// Aggregation mode for this metric.
+	// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+	// as a metric instead.
 	Aggregation EvaluationViewGetResponseDefinitionMetricsSettingsAggregation `json:"aggregation"`
 	// Override whether higher values are better for this metric.
 	HigherIsBetter bool `json:"higher_is_better"`
 	// How missing scores contribute to this metric's aggregation.
 	MissingScores EvaluationViewGetResponseDefinitionMetricsSettingsMissingScores `json:"missing_scores"`
-	// Number of attempts k when aggregation is pass_at_k.
-	PassAtK int64                                                 `json:"pass_at_k"`
-	JSON    evaluationViewGetResponseDefinitionMetricsSettingJSON `json:"-"`
+	JSON          evaluationViewGetResponseDefinitionMetricsSettingJSON           `json:"-"`
 }
 
 // evaluationViewGetResponseDefinitionMetricsSettingJSON contains the JSON metadata
@@ -1915,7 +1954,6 @@ type evaluationViewGetResponseDefinitionMetricsSettingJSON struct {
 	Aggregation    apijson.Field
 	HigherIsBetter apijson.Field
 	MissingScores  apijson.Field
-	PassAtK        apijson.Field
 	raw            string
 	ExtraFields    map[string]apijson.Field
 }
@@ -1928,17 +1966,17 @@ func (r evaluationViewGetResponseDefinitionMetricsSettingJSON) RawJSON() string 
 	return r.raw
 }
 
-// Aggregation mode for this metric.
+// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+// as a metric instead.
 type EvaluationViewGetResponseDefinitionMetricsSettingsAggregation string
 
 const (
-	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMean    EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "mean"
-	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationSum     EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "sum"
-	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMin     EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "min"
-	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMax     EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "max"
-	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationCount   EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "count"
-	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationStddev  EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "stddev"
-	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationPassAtK EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "pass_at_k"
+	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMean   EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "mean"
+	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationSum    EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "sum"
+	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMin    EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "min"
+	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMax    EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "max"
+	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationCount  EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "count"
+	EvaluationViewGetResponseDefinitionMetricsSettingsAggregationStddev EvaluationViewGetResponseDefinitionMetricsSettingsAggregation = "stddev"
 )
 
 func (r EvaluationViewGetResponseDefinitionMetricsSettingsAggregation) IsKnown() bool {
@@ -1948,8 +1986,7 @@ func (r EvaluationViewGetResponseDefinitionMetricsSettingsAggregation) IsKnown()
 		EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMin,
 		EvaluationViewGetResponseDefinitionMetricsSettingsAggregationMax,
 		EvaluationViewGetResponseDefinitionMetricsSettingsAggregationCount,
-		EvaluationViewGetResponseDefinitionMetricsSettingsAggregationStddev,
-		EvaluationViewGetResponseDefinitionMetricsSettingsAggregationPassAtK:
+		EvaluationViewGetResponseDefinitionMetricsSettingsAggregationStddev:
 		return true
 	}
 	return false
@@ -2335,12 +2372,9 @@ type EvaluationViewNewParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID    param.Field[string]                            `path:"scope_id" api:"required"`
@@ -2394,9 +2428,17 @@ type EvaluationViewNewParamsDefinitionFilters struct {
 	CreatedAfter param.Field[time.Time] `json:"created_after" format:"date-time"`
 	// Keep only evaluations created before this UTC timestamp.
 	CreatedBefore param.Field[time.Time] `json:"created_before" format:"date-time"`
+	// Keep only evaluations created within this ISO 8601 day duration before the first
+	// page's request time, from P1D to P366D, such as P7D. The view stores the
+	// duration, not a timestamp.
+	CreatedWithin param.Field[string] `json:"created_within"`
 	// Keep only evaluations whose source dataset is in this list. Omit or leave empty
 	// to include every dataset.
 	DatasetIDs param.Field[[]string] `json:"dataset_ids" format:"uuid"`
+	// Attribute filter with the grammar of the list-evaluations filter parameter, such
+	// as a.harness = "codex" AND a.tools:"web_search". It applies together with tags
+	// and attribute_filters. An invalid filter returns 400 when the view is saved.
+	Filter param.Field[string] `json:"filter"`
 	// Numeric metric range filters retained in the saved view configuration.
 	MetricFilters param.Field[[]EvaluationViewNewParamsDefinitionFiltersMetricFilter] `json:"metric_filters"`
 	// Case-insensitive substring matched against evaluation names.
@@ -2417,7 +2459,8 @@ type EvaluationViewNewParamsDefinitionFiltersAttributeFilter struct {
 	Field param.Field[string] `json:"field" api:"required"`
 	// Allowed values for this attribute. Matches strings, booleans, JSON numbers
 	// (exact literal match, or 64-bit float comparison below 2^53), and any matching
-	// scalar element inside an array.
+	// scalar element inside an array. While attribute index reads are on, an attribute
+	// that holds an array of more than 1,000 elements matches no value.
 	Values param.Field[[]string] `json:"values" api:"required"`
 }
 
@@ -2452,8 +2495,8 @@ func (r EvaluationViewNewParamsDefinitionGrouping) MarshalJSON() (data []byte, e
 
 // Default and per-metric display and aggregation settings.
 type EvaluationViewNewParamsDefinitionMetrics struct {
-	// Default aggregation mode for metrics without an explicit setting. Use a
-	// per-metric setting to configure pass_at_k.
+	// Default aggregation mode for metrics without an explicit setting. Views do not
+	// support pass_at_k. Report pass@k as a metric instead.
 	DefaultAggregation param.Field[EvaluationViewNewParamsDefinitionMetricsDefaultAggregation] `json:"default_aggregation"`
 	// Per-metric aggregation, direction, and missing-score settings.
 	Settings param.Field[[]EvaluationViewNewParamsDefinitionMetricsSetting] `json:"settings"`
@@ -2463,8 +2506,8 @@ func (r EvaluationViewNewParamsDefinitionMetrics) MarshalJSON() (data []byte, er
 	return apijson.MarshalRoot(r)
 }
 
-// Default aggregation mode for metrics without an explicit setting. Use a
-// per-metric setting to configure pass_at_k.
+// Default aggregation mode for metrics without an explicit setting. Views do not
+// support pass_at_k. Report pass@k as a metric instead.
 type EvaluationViewNewParamsDefinitionMetricsDefaultAggregation string
 
 const (
@@ -2492,31 +2535,30 @@ func (r EvaluationViewNewParamsDefinitionMetricsDefaultAggregation) IsKnown() bo
 type EvaluationViewNewParamsDefinitionMetricsSetting struct {
 	// Metric name configured by this entry.
 	Name param.Field[string] `json:"name" api:"required"`
-	// Aggregation mode for this metric.
+	// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+	// as a metric instead.
 	Aggregation param.Field[EvaluationViewNewParamsDefinitionMetricsSettingsAggregation] `json:"aggregation"`
 	// Override whether higher values are better for this metric.
 	HigherIsBetter param.Field[bool] `json:"higher_is_better"`
 	// How missing scores contribute to this metric's aggregation.
 	MissingScores param.Field[EvaluationViewNewParamsDefinitionMetricsSettingsMissingScores] `json:"missing_scores"`
-	// Number of attempts k when aggregation is pass_at_k.
-	PassAtK param.Field[int64] `json:"pass_at_k"`
 }
 
 func (r EvaluationViewNewParamsDefinitionMetricsSetting) MarshalJSON() (data []byte, err error) {
 	return apijson.MarshalRoot(r)
 }
 
-// Aggregation mode for this metric.
+// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+// as a metric instead.
 type EvaluationViewNewParamsDefinitionMetricsSettingsAggregation string
 
 const (
-	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMean    EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "mean"
-	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationSum     EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "sum"
-	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMin     EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "min"
-	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMax     EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "max"
-	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationCount   EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "count"
-	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationStddev  EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "stddev"
-	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationPassAtK EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "pass_at_k"
+	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMean   EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "mean"
+	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationSum    EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "sum"
+	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMin    EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "min"
+	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMax    EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "max"
+	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationCount  EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "count"
+	EvaluationViewNewParamsDefinitionMetricsSettingsAggregationStddev EvaluationViewNewParamsDefinitionMetricsSettingsAggregation = "stddev"
 )
 
 func (r EvaluationViewNewParamsDefinitionMetricsSettingsAggregation) IsKnown() bool {
@@ -2526,8 +2568,7 @@ func (r EvaluationViewNewParamsDefinitionMetricsSettingsAggregation) IsKnown() b
 		EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMin,
 		EvaluationViewNewParamsDefinitionMetricsSettingsAggregationMax,
 		EvaluationViewNewParamsDefinitionMetricsSettingsAggregationCount,
-		EvaluationViewNewParamsDefinitionMetricsSettingsAggregationStddev,
-		EvaluationViewNewParamsDefinitionMetricsSettingsAggregationPassAtK:
+		EvaluationViewNewParamsDefinitionMetricsSettingsAggregationStddev:
 		return true
 	}
 	return false
@@ -2582,12 +2623,9 @@ type EvaluationViewUpdateParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -2643,9 +2681,17 @@ type EvaluationViewUpdateParamsDefinitionFilters struct {
 	CreatedAfter param.Field[time.Time] `json:"created_after" format:"date-time"`
 	// Keep only evaluations created before this UTC timestamp.
 	CreatedBefore param.Field[time.Time] `json:"created_before" format:"date-time"`
+	// Keep only evaluations created within this ISO 8601 day duration before the first
+	// page's request time, from P1D to P366D, such as P7D. The view stores the
+	// duration, not a timestamp.
+	CreatedWithin param.Field[string] `json:"created_within"`
 	// Keep only evaluations whose source dataset is in this list. Omit or leave empty
 	// to include every dataset.
 	DatasetIDs param.Field[[]string] `json:"dataset_ids" format:"uuid"`
+	// Attribute filter with the grammar of the list-evaluations filter parameter, such
+	// as a.harness = "codex" AND a.tools:"web_search". It applies together with tags
+	// and attribute_filters. An invalid filter returns 400 when the view is saved.
+	Filter param.Field[string] `json:"filter"`
 	// Numeric metric range filters retained in the saved view configuration.
 	MetricFilters param.Field[[]EvaluationViewUpdateParamsDefinitionFiltersMetricFilter] `json:"metric_filters"`
 	// Case-insensitive substring matched against evaluation names.
@@ -2666,7 +2712,8 @@ type EvaluationViewUpdateParamsDefinitionFiltersAttributeFilter struct {
 	Field param.Field[string] `json:"field" api:"required"`
 	// Allowed values for this attribute. Matches strings, booleans, JSON numbers
 	// (exact literal match, or 64-bit float comparison below 2^53), and any matching
-	// scalar element inside an array.
+	// scalar element inside an array. While attribute index reads are on, an attribute
+	// that holds an array of more than 1,000 elements matches no value.
 	Values param.Field[[]string] `json:"values" api:"required"`
 }
 
@@ -2701,8 +2748,8 @@ func (r EvaluationViewUpdateParamsDefinitionGrouping) MarshalJSON() (data []byte
 
 // Default and per-metric display and aggregation settings.
 type EvaluationViewUpdateParamsDefinitionMetrics struct {
-	// Default aggregation mode for metrics without an explicit setting. Use a
-	// per-metric setting to configure pass_at_k.
+	// Default aggregation mode for metrics without an explicit setting. Views do not
+	// support pass_at_k. Report pass@k as a metric instead.
 	DefaultAggregation param.Field[EvaluationViewUpdateParamsDefinitionMetricsDefaultAggregation] `json:"default_aggregation"`
 	// Per-metric aggregation, direction, and missing-score settings.
 	Settings param.Field[[]EvaluationViewUpdateParamsDefinitionMetricsSetting] `json:"settings"`
@@ -2712,8 +2759,8 @@ func (r EvaluationViewUpdateParamsDefinitionMetrics) MarshalJSON() (data []byte,
 	return apijson.MarshalRoot(r)
 }
 
-// Default aggregation mode for metrics without an explicit setting. Use a
-// per-metric setting to configure pass_at_k.
+// Default aggregation mode for metrics without an explicit setting. Views do not
+// support pass_at_k. Report pass@k as a metric instead.
 type EvaluationViewUpdateParamsDefinitionMetricsDefaultAggregation string
 
 const (
@@ -2741,31 +2788,30 @@ func (r EvaluationViewUpdateParamsDefinitionMetricsDefaultAggregation) IsKnown()
 type EvaluationViewUpdateParamsDefinitionMetricsSetting struct {
 	// Metric name configured by this entry.
 	Name param.Field[string] `json:"name" api:"required"`
-	// Aggregation mode for this metric.
+	// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+	// as a metric instead.
 	Aggregation param.Field[EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation] `json:"aggregation"`
 	// Override whether higher values are better for this metric.
 	HigherIsBetter param.Field[bool] `json:"higher_is_better"`
 	// How missing scores contribute to this metric's aggregation.
 	MissingScores param.Field[EvaluationViewUpdateParamsDefinitionMetricsSettingsMissingScores] `json:"missing_scores"`
-	// Number of attempts k when aggregation is pass_at_k.
-	PassAtK param.Field[int64] `json:"pass_at_k"`
 }
 
 func (r EvaluationViewUpdateParamsDefinitionMetricsSetting) MarshalJSON() (data []byte, err error) {
 	return apijson.MarshalRoot(r)
 }
 
-// Aggregation mode for this metric.
+// Aggregation mode for this metric. Views do not support pass_at_k. Report pass@k
+// as a metric instead.
 type EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation string
 
 const (
-	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMean    EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "mean"
-	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationSum     EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "sum"
-	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMin     EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "min"
-	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMax     EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "max"
-	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationCount   EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "count"
-	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationStddev  EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "stddev"
-	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationPassAtK EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "pass_at_k"
+	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMean   EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "mean"
+	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationSum    EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "sum"
+	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMin    EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "min"
+	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMax    EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "max"
+	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationCount  EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "count"
+	EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationStddev EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation = "stddev"
 )
 
 func (r EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation) IsKnown() bool {
@@ -2775,8 +2821,7 @@ func (r EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregation) IsKnown(
 		EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMin,
 		EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationMax,
 		EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationCount,
-		EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationStddev,
-		EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationPassAtK:
+		EvaluationViewUpdateParamsDefinitionMetricsSettingsAggregationStddev:
 		return true
 	}
 	return false
@@ -2831,12 +2876,9 @@ type EvaluationViewListParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -2886,12 +2928,9 @@ type EvaluationViewDeleteParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -2902,12 +2941,9 @@ type EvaluationViewGetParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -2918,12 +2954,9 @@ type EvaluationViewListEvaluationsParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -2947,12 +2980,9 @@ type EvaluationViewRecordUseParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`

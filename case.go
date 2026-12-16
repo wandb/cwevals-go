@@ -34,6 +34,40 @@ func NewCaseService(opts ...option.RequestOption) (r *CaseService) {
 	return
 }
 
+// Resolves production trace references recorded on the requested published cases
+// using the caller's credentials.
+//
+// Returns resolved entries in request order. Missing cases, cases with no
+// production trace, inaccessible targets, and traces without a unique root call
+// are omitted.
+//
+// Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+// with 413 Request Entity Too Large.
+func (r *CaseService) BatchListProductionTraces(
+	ctx context.Context,
+	params CaseBatchListProductionTracesParams,
+	opts ...option.RequestOption,
+) (res *CaseBatchListProductionTracesResponse, err error) {
+	opts = slices.Concat(r.Options, opts)
+	precfg, err := requestconfig.PreRequestOptions(opts...)
+	if err != nil {
+		return nil, err
+	}
+	requestconfig.UseDefaultParam(&params.Namespace, precfg.Namespace)
+	requestconfig.UseDefaultParam(&params.ScopeID, precfg.ScopeID)
+	if params.Namespace.Value == "" {
+		err = errors.New("missing required namespace parameter")
+		return nil, err
+	}
+	if params.ScopeID.Value == "" {
+		err = errors.New("missing required scope_id parameter")
+		return nil, err
+	}
+	path := fmt.Sprintf("v1/namespaces/%s/scopes/%s/cases/production-traces", params.Namespace, params.ScopeID)
+	err = requestconfig.ExecuteNewRequest(ctx, http.MethodPost, path, params, &res, opts...)
+	return res, err
+}
+
 // Returns one published case, including its input, output, variant, attributes,
 // and the commit that published it.
 //
@@ -66,6 +100,120 @@ func (r *CaseService) Get(
 	path := fmt.Sprintf("v1/namespaces/%s/scopes/%s/cases/%s", query.Namespace, query.ScopeID, caseID)
 	err = requestconfig.ExecuteNewRequest(ctx, http.MethodGet, path, nil, &res, opts...)
 	return res, err
+}
+
+// Resolves the production trace reference recorded on a published case using the
+// caller's credentials.
+//
+// Returns an empty object when the case has no production trace, the target trace
+// cannot be read by the caller, or its root call cannot be uniquely identified.
+func (r *CaseService) GetProductionTrace(
+	ctx context.Context,
+	caseID string,
+	query CaseGetProductionTraceParams,
+	opts ...option.RequestOption,
+) (res *CaseGetProductionTraceResponse, err error) {
+	opts = slices.Concat(r.Options, opts)
+	precfg, err := requestconfig.PreRequestOptions(opts...)
+	if err != nil {
+		return nil, err
+	}
+	requestconfig.UseDefaultParam(&query.Namespace, precfg.Namespace)
+	requestconfig.UseDefaultParam(&query.ScopeID, precfg.ScopeID)
+	if query.Namespace.Value == "" {
+		err = errors.New("missing required namespace parameter")
+		return nil, err
+	}
+	if query.ScopeID.Value == "" {
+		err = errors.New("missing required scope_id parameter")
+		return nil, err
+	}
+	if caseID == "" {
+		err = errors.New("missing required case_id parameter")
+		return nil, err
+	}
+	path := fmt.Sprintf("v1/namespaces/%s/scopes/%s/cases/%s/production-trace", query.Namespace, query.ScopeID, caseID)
+	err = requestconfig.ExecuteNewRequest(ctx, http.MethodGet, path, nil, &res, opts...)
+	return res, err
+}
+
+type CaseBatchListProductionTracesResponse struct {
+	// Resolved production traces in request order for cases with a readable trace and
+	// unique root call. Missing, untraced, ambiguous, and inaccessible cases are
+	// omitted.
+	ProductionTraces []CaseBatchListProductionTracesResponseProductionTrace `json:"production_traces" api:"required"`
+	JSON             caseBatchListProductionTracesResponseJSON              `json:"-"`
+}
+
+// caseBatchListProductionTracesResponseJSON contains the JSON metadata for the
+// struct [CaseBatchListProductionTracesResponse]
+type caseBatchListProductionTracesResponseJSON struct {
+	ProductionTraces apijson.Field
+	raw              string
+	ExtraFields      map[string]apijson.Field
+}
+
+func (r *CaseBatchListProductionTracesResponse) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r caseBatchListProductionTracesResponseJSON) RawJSON() string {
+	return r.raw
+}
+
+type CaseBatchListProductionTracesResponseProductionTrace struct {
+	CaseID          string                                                               `json:"case_id"          api:"required" format:"uuid"`
+	ProductionTrace CaseBatchListProductionTracesResponseProductionTracesProductionTrace `json:"production_trace" api:"required"`
+	JSON            caseBatchListProductionTracesResponseProductionTraceJSON             `json:"-"`
+}
+
+// caseBatchListProductionTracesResponseProductionTraceJSON contains the JSON
+// metadata for the struct [CaseBatchListProductionTracesResponseProductionTrace]
+type caseBatchListProductionTracesResponseProductionTraceJSON struct {
+	CaseID          apijson.Field
+	ProductionTrace apijson.Field
+	raw             string
+	ExtraFields     map[string]apijson.Field
+}
+
+func (r *CaseBatchListProductionTracesResponseProductionTrace) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r caseBatchListProductionTracesResponseProductionTraceJSON) RawJSON() string {
+	return r.raw
+}
+
+type CaseBatchListProductionTracesResponseProductionTracesProductionTrace struct {
+	// Entity that owns the production trace.
+	Entity string `json:"entity" api:"required"`
+	// Project that owns the production trace.
+	Project string `json:"project" api:"required"`
+	// Root Weave call identifier resolved for the trace.
+	RootCallID string `json:"root_call_id" api:"required"`
+	// Production trace identifier within the target project.
+	TraceID string                                                                   `json:"trace_id" api:"required"`
+	JSON    caseBatchListProductionTracesResponseProductionTracesProductionTraceJSON `json:"-"`
+}
+
+// caseBatchListProductionTracesResponseProductionTracesProductionTraceJSON
+// contains the JSON metadata for the struct
+// [CaseBatchListProductionTracesResponseProductionTracesProductionTrace]
+type caseBatchListProductionTracesResponseProductionTracesProductionTraceJSON struct {
+	Entity      apijson.Field
+	Project     apijson.Field
+	RootCallID  apijson.Field
+	TraceID     apijson.Field
+	raw         string
+	ExtraFields map[string]apijson.Field
+}
+
+func (r *CaseBatchListProductionTracesResponseProductionTracesProductionTrace) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r caseBatchListProductionTracesResponseProductionTracesProductionTraceJSON) RawJSON() string {
+	return r.raw
 }
 
 type CaseGetResponse struct {
@@ -120,17 +268,102 @@ func (r CaseGetResponseNamespace) IsKnown() bool {
 	return false
 }
 
+type CaseGetProductionTraceResponse struct {
+	// Resolved production trace reference when the case records one and the caller can
+	// read the target trace.
+	ProductionTrace CaseGetProductionTraceResponseProductionTrace `json:"production_trace"`
+	JSON            caseGetProductionTraceResponseJSON            `json:"-"`
+}
+
+// caseGetProductionTraceResponseJSON contains the JSON metadata for the struct
+// [CaseGetProductionTraceResponse]
+type caseGetProductionTraceResponseJSON struct {
+	ProductionTrace apijson.Field
+	raw             string
+	ExtraFields     map[string]apijson.Field
+}
+
+func (r *CaseGetProductionTraceResponse) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r caseGetProductionTraceResponseJSON) RawJSON() string {
+	return r.raw
+}
+
+// Resolved production trace reference when the case records one and the caller can
+// read the target trace.
+type CaseGetProductionTraceResponseProductionTrace struct {
+	// Entity that owns the production trace.
+	Entity string `json:"entity" api:"required"`
+	// Project that owns the production trace.
+	Project string `json:"project" api:"required"`
+	// Root Weave call identifier resolved for the trace.
+	RootCallID string `json:"root_call_id" api:"required"`
+	// Production trace identifier within the target project.
+	TraceID string                                            `json:"trace_id" api:"required"`
+	JSON    caseGetProductionTraceResponseProductionTraceJSON `json:"-"`
+}
+
+// caseGetProductionTraceResponseProductionTraceJSON contains the JSON metadata for
+// the struct [CaseGetProductionTraceResponseProductionTrace]
+type caseGetProductionTraceResponseProductionTraceJSON struct {
+	Entity      apijson.Field
+	Project     apijson.Field
+	RootCallID  apijson.Field
+	TraceID     apijson.Field
+	raw         string
+	ExtraFields map[string]apijson.Field
+}
+
+func (r *CaseGetProductionTraceResponseProductionTrace) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r caseGetProductionTraceResponseProductionTraceJSON) RawJSON() string {
+	return r.raw
+}
+
+type CaseBatchListProductionTracesParams struct {
+	// Namespace that assigned the scope reference.
+	//
+	// Defaults to "wandb" if not set.
+	Namespace param.Field[string] `path:"namespace" api:"required"`
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
+	//
+	// Use [option.WithScopeID] on the client to set a global default for this field.
+	ScopeID param.Field[string] `path:"scope_id" api:"required"`
+	// Unique case IDs to resolve, in response order.
+	CaseIDs param.Field[[]string] `json:"case_ids" api:"required" format:"uuid"`
+}
+
+func (r CaseBatchListProductionTracesParams) MarshalJSON() (data []byte, err error) {
+	return apijson.MarshalRoot(r)
+}
+
 type CaseGetParams struct {
 	// Namespace that assigned the scope reference.
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// Use [option.WithScopeID] on the client to set a global default for this field.
+	ScopeID param.Field[string] `path:"scope_id" api:"required"`
+}
+
+type CaseGetProductionTraceParams struct {
+	// Namespace that assigned the scope reference.
+	//
+	// Defaults to "wandb" if not set.
+	Namespace param.Field[string] `path:"namespace" api:"required"`
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`

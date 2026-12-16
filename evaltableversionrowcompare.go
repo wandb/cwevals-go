@@ -54,12 +54,13 @@ func NewEvalTableVersionRowCompareService(opts ...option.RequestOption) (r *Eval
 // cannot take it, by the value's type or because the column holds JSON, negated or
 // not. The request fails only when no version can take the comparison.
 //
-// `order_by` names one column of one compared version, as in
-// `v."<evaluation_version_id>".s.accuracy desc` or
-// `v."<evaluation_version_id>".example_key`. Rows without that version sort last.
-// Without `order_by`, rows follow the reference's order, then each later version's
-// rows that earlier versions lack. Filtering and ordering apply before pagination,
-// and every page reports the total.
+// `order_by` accepts up to five comma-separated columns, each qualified by its
+// compared version, as in `v."<evaluation_version_id>".s.accuracy desc` or
+// `v."<evaluation_version_id>".example_key`. Each later column breaks ties in the
+// earlier columns. Missing values sort last for each column. Without `order_by`,
+// rows follow the reference's order, then each later version's rows that earlier
+// versions lack. Filtering and ordering apply before pagination, and every page
+// reports the total.
 //
 // Column selections resolve against the union of compared versions. Each version's
 // row returns only the selected fields and scores it has, including its own input
@@ -473,12 +474,9 @@ type EvalTableVersionRowCompareListParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`
@@ -539,12 +537,9 @@ type EvalTableVersionRowCompareSearchParams struct {
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string] `path:"scope_id" api:"required"`

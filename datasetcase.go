@@ -42,6 +42,11 @@ func NewDatasetCaseService(opts ...option.RequestOption) (r *DatasetCaseService)
 // Top-level fields in input and output objects are added to the dataset's field
 // catalog. The response returns case IDs in request order.
 //
+// A request that sets `production_trace` returns 501 `not_implemented` with
+// `Cache-Control: no-store` before reserving a write if the production-trace
+// column is not installed. A completed request with the same `Idempotency-Key`
+// still returns its receipt.
+//
 // Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
 // with 413 Request Entity Too Large.
 func (r *DatasetCaseService) Add(
@@ -74,6 +79,51 @@ func (r *DatasetCaseService) Add(
 	return res, err
 }
 
+// In the current pending version, replace a case with a new case that keeps its
+// example key, variant, attributes, trace and tags. If no example key exists, the
+// original case ID becomes the key. Previous versions, scores and trajectory turns
+// keep the original case. When the source version belongs to a different dataset
+// in the same scope, add the original case to the destination without changing its
+// ID or content. A duplicate promotion returns 409. Revisions require case removal
+// to be enabled. A retry with the same Idempotency-Key replays the first result.
+//
+// Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+// with 413 Request Entity Too Large.
+func (r *DatasetCaseService) Revise(
+	ctx context.Context,
+	datasetID string,
+	params DatasetCaseReviseParams,
+	opts ...option.RequestOption,
+) (res *DatasetCaseReviseResponse, err error) {
+	opts = slices.Concat(r.Options, opts)
+	precfg, err := requestconfig.PreRequestOptions(opts...)
+	if err != nil {
+		return nil, err
+	}
+	requestconfig.UseDefaultParam(&params.Namespace, precfg.Namespace)
+	requestconfig.UseDefaultParam(&params.ScopeID, precfg.ScopeID)
+	if params.Namespace.Value == "" {
+		err = errors.New("missing required namespace parameter")
+		return nil, err
+	}
+	if params.ScopeID.Value == "" {
+		err = errors.New("missing required scope_id parameter")
+		return nil, err
+	}
+	if datasetID == "" {
+		err = errors.New("missing required dataset_id parameter")
+		return nil, err
+	}
+	path := fmt.Sprintf(
+		"v1/namespaces/%s/scopes/%s/datasets/%s/cases/revise",
+		params.Namespace,
+		params.ScopeID,
+		datasetID,
+	)
+	err = requestconfig.ExecuteNewRequest(ctx, http.MethodPost, path, params, &res, opts...)
+	return res, err
+}
+
 type DatasetCaseAddResponse struct {
 	CaseIDs            []string                   `json:"case_ids"             api:"required" format:"uuid"`
 	CommitID           int64                      `json:"commit_id"            api:"required"`
@@ -99,17 +149,39 @@ func (r datasetCaseAddResponseJSON) RawJSON() string {
 	return r.raw
 }
 
+type DatasetCaseReviseResponse struct {
+	CaseIDs            []string                      `json:"case_ids"             api:"required" format:"uuid"`
+	CommitID           int64                         `json:"commit_id"            api:"required"`
+	PublishOperationID string                        `json:"publish_operation_id" api:"required" format:"uuid"`
+	JSON               datasetCaseReviseResponseJSON `json:"-"`
+}
+
+// datasetCaseReviseResponseJSON contains the JSON metadata for the struct
+// [DatasetCaseReviseResponse]
+type datasetCaseReviseResponseJSON struct {
+	CaseIDs            apijson.Field
+	CommitID           apijson.Field
+	PublishOperationID apijson.Field
+	raw                string
+	ExtraFields        map[string]apijson.Field
+}
+
+func (r *DatasetCaseReviseResponse) UnmarshalJSON(data []byte) (err error) {
+	return apijson.UnmarshalRoot(data, r)
+}
+
+func (r datasetCaseReviseResponseJSON) RawJSON() string {
+	return r.raw
+}
+
 type DatasetCaseAddParams struct {
 	// Namespace that assigned the scope reference.
 	//
 	// Defaults to "wandb" if not set.
 	Namespace param.Field[string] `path:"namespace" api:"required"`
-	// Project reference assigned by the namespace. For wandb, use the internal W&B
-	// project ID, not the project name or entity/project path.
-	//
-	// Percent-encode reserved characters so the reference occupies one URL path
-	// segment. Only printable ASCII is accepted. References are compared exactly,
-	// without parsing.
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
 	//
 	// Use [option.WithScopeID] on the client to set a global default for this field.
 	ScopeID param.Field[string]                     `path:"scope_id" api:"required"`
@@ -164,6 +236,10 @@ type DatasetCaseAddParamsCase struct {
 	//
 	// Omit to store null.
 	Output param.Field[CaseValueUnionParam] `json:"output"`
+	// Optional reference to the production trace that produced this case. Stored
+	// write-only on the case and resolved through the case production-trace endpoint
+	// when the caller can read the target trace.
+	ProductionTrace param.Field[DatasetCaseAddParamsCasesProductionTrace] `json:"production_trace"`
 	// Tag names for this case. The service trims each name, drops repeats, and matches
 	// names case-sensitively.
 	Tags param.Field[[]string] `json:"tags"`
@@ -179,6 +255,25 @@ func (r DatasetCaseAddParamsCase) MarshalJSON() (data []byte, err error) {
 	return apijson.MarshalRoot(r)
 }
 
+// Optional reference to the production trace that produced this case. Stored
+// write-only on the case and resolved through the case production-trace endpoint
+// when the caller can read the target trace.
+type DatasetCaseAddParamsCasesProductionTrace struct {
+	// Entity that owns the production trace. No leading or trailing whitespace,
+	// control characters, the names . and .., or any of / \ ? # : @ %.
+	Entity param.Field[string] `json:"entity" api:"required"`
+	// Project that owns the production trace. No leading or trailing whitespace,
+	// control characters, the names . and .., or any of / \ ? # : @ %.
+	Project param.Field[string] `json:"project" api:"required"`
+	// Production trace identifier within the target project. Leading and trailing
+	// whitespace and control characters are not allowed.
+	TraceID param.Field[string] `json:"trace_id" api:"required"`
+}
+
+func (r DatasetCaseAddParamsCasesProductionTrace) MarshalJSON() (data []byte, err error) {
+	return apijson.MarshalRoot(r)
+}
+
 type DatasetCaseAddParamsExampleKeyField string
 
 const (
@@ -191,4 +286,28 @@ func (r DatasetCaseAddParamsExampleKeyField) IsKnown() bool {
 		return true
 	}
 	return false
+}
+
+type DatasetCaseReviseParams struct {
+	// Namespace that assigned the scope reference.
+	//
+	// Defaults to "wandb" if not set.
+	Namespace param.Field[string] `path:"namespace" api:"required"`
+	// For wandb, use the internal W&B project ID. Resolve an entity/project path with
+	// GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+	// the reference occupies one URL path segment. Only printable ASCII is accepted.
+	//
+	// Use [option.WithScopeID] on the client to set a global default for this field.
+	ScopeID         param.Field[string] `path:"scope_id" api:"required"`
+	CaseID          param.Field[string] `                api:"required" json:"case_id"           format:"uuid"`
+	SourceVersionID param.Field[string] `                api:"required" json:"source_version_id" format:"uuid"`
+	// Replacement input. Omit to keep the current input. Send null to clear it.
+	Input param.Field[CaseValueUnionParam] `json:"input"`
+	// Replacement expected output. Omit to keep the current output. Send null to clear
+	// it.
+	Output param.Field[CaseValueUnionParam] `json:"output"`
+}
+
+func (r DatasetCaseReviseParams) MarshalJSON() (data []byte, err error) {
+	return apijson.MarshalRoot(r)
 }
